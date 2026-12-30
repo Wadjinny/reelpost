@@ -30,6 +30,12 @@ FORM = """<!doctype html><meta charset=utf-8>
   <div data-e2e=advanced_settings_container><span onclick="document.querySelector('#more').hidden = false">Show more</span></div>
   <div id=more hidden><div data-e2e=aigc_container><div class=Switch__content aria-checked=false
     onclick="this.setAttribute('aria-checked', 'true')">AI</div></div></div>
+  <div data-e2e=schedule_container><label onclick="document.querySelector('#allow').hidden = false">Schedule</label>
+    <div id=pickers hidden><div aria-label="Select date" aria-expanded=false onclick="openPicker(this, 'date')">Dec 30, 2026</div>
+      <div aria-label="Select time" aria-expanded=false onclick="openPicker(this, 'time')">21:10</div></div></div>
+  <div id=allow hidden>Allow your video to be saved for scheduled posting?<button onclick="this.parentNode.hidden = true;
+    document.querySelector('#pickers').hidden = false; document.querySelector('[data-e2e=post_video_button]').textContent = 'Schedule'">Allow</button></div>
+  <div id=picker></div>
   <button data-e2e=post_video_button onclick="window.posts = (window.posts || 0) + 1; history.pushState({}, '', '/tiktokstudio/content'); showPosts()">Post</button>
 </div>
 <div id=dialog hidden><input type=file accept="image/jpeg, image/png">
@@ -40,6 +46,31 @@ FORM = """<!doctype html><meta charset=utf-8>
     link.href = '/@brand/video/123';
     link.textContent = [...document.querySelectorAll('[data-block]')].map(line => line.textContent).join(' ');
     document.body.append(link);
+  }
+  // Starts in December 2026 and offers days up to January 9, 2027.
+  let month = new Date(2026, 11, 1), opener;
+  const LAST = new Date(2027, 0, 9), picker = document.querySelector('#picker');
+  addEventListener('keydown', event => { if (event.key === 'Escape' && opener) { picker.replaceChildren(); opener.ariaExpanded = 'false'; } });
+  function openPicker(from, kind) {
+    opener = from;
+    opener.ariaExpanded = 'true';
+    if (kind === 'date') return drawMonth();
+    const part = (name, count, step, index) => [...Array(count).keys()].map(n => {
+      const text = String(n * step).padStart(2, '0');
+      return `<button role=option aria-label="${name} ${text}" onclick="const t = opener.textContent.split(':'); t[${index}] = '${text}'; opener.textContent = t.join(':')">${text}</button>`;
+    }).join('');
+    picker.innerHTML = part('Hours', 24, 1, 0) + part('Minutes', 12, 5, 1);
+  }
+  function drawMonth() {
+    const name = month.toLocaleString('en-US', {month: 'long'});
+    let days = '';
+    for (let n = -3; n <= 40; n++) {
+      const day = new Date(month.getFullYear(), month.getMonth(), n), outside = day.getMonth() !== month.getMonth();
+      days += `<button class=DatePicker__day data-outside=${outside} ${day > LAST ? 'disabled' : ''} onclick="opener.ariaExpanded = 'false';
+        opener.textContent = '${name.slice(0, 3)} ${day.getDate()}, ${month.getFullYear()}'; picker.replaceChildren()">${day.getDate()}</button>`;
+    }
+    picker.innerHTML = `<div class=DatePicker__title><button>${name}</button> <button>${month.getFullYear()}</button></div>
+      <button aria-label="Next month" onclick="month.setMonth(month.getMonth() + 1); drawMonth()">next</button>${days}`;
   }
   const editor = document.querySelector('[contenteditable]');
   editor.addEventListener('paste', event => {
@@ -141,11 +172,55 @@ class FormTests(TikTokCase):
             result = tiktok.publish_tiktok(page, self.video, CAPTION, log=click_when_ready, review_timeout=10)
         self.assertEqual(result, {"state": "posted", "url": "https://www.tiktok.com/@brand/video/123", "visibility": "friends"})
 
+    def test_fills_in_the_schedule_and_the_user_clicks_it(self):
+        when = datetime(2027, 1, 6, 19, 5).astimezone()
+
+        def click_when_ready(message):
+            if "click Schedule" in message:
+                self.assertIsNone(page.evaluate("window.posts ?? null"))
+                self.assertEqual(page.get_by_label("Select date").inner_text(), "Jan 6, 2027")
+                self.assertEqual(page.get_by_label("Select time").inner_text(), "19:05")
+                page.locator("[data-e2e=post_video_button]").click()
+
+        with self.form() as page:
+            result = tiktok.publish_tiktok(page, self.video, CAPTION, schedule_at=when, log=click_when_ready, review_timeout=10)
+        self.assertEqual((result["state"], result["publish_at"]), ("scheduled", when.isoformat()))
+
+    def test_a_click_on_the_wrong_hour_is_repeated(self):
+        # The list still scrolls during the first click.
+        body = FORM.replace("t[${index}] = '${text}'", "t[${index}] = window.scrolled ? '${text}' : '23'; window.scrolled = true")
+        self.assertNotEqual(body, FORM)
+        when = datetime(2027, 1, 6, 19, 5).astimezone()
+        with self.form(body) as page, self.assertRaisesRegex(ReelpostError, "not finished"):
+            tiktok.publish_tiktok(page, self.video, CAPTION, schedule_at=when, review_timeout=0)
+
+    def test_a_date_tiktok_does_not_offer_stops(self):
+        when = datetime(2027, 1, 10, 10, 0).astimezone()
+        with self.form() as page, self.assertRaisesRegex(ReelpostError, "does not offer Jan 10, 2027"):
+            tiktok.publish_tiktok(page, self.video, CAPTION, schedule_at=when)
+
+    def test_a_schedule_that_does_not_stick_stops(self):
+        body = FORM.replace("opener.textContent = t.join(':')", "")
+        when = datetime(2027, 1, 6, 19, 0).astimezone()
+        with self.form(body) as page, self.assertRaisesRegex(ReelpostError, "'Jan 6, 2027 21:10' instead of 'Jan 6, 2027 19:00'"):
+            tiktok.publish_tiktok(page, self.video, CAPTION, schedule_at=when)
+
     def test_private_first_posts_for_the_user_only(self):
         with self.form() as page:
             result = tiktok.publish_tiktok(page, self.video, CAPTION, private_first=True, review_timeout=10)
             self.assertEqual(page.evaluate("window.posts"), 1)
         self.assertEqual(result["visibility"], "only-you")
+
+    def test_an_ignored_cover_is_given_again(self):
+        body = FORM.replace(
+            '<input type=file accept="image/jpeg, image/png">',
+            '<input type=file accept="image/jpeg, image/png" onchange="this.nextElementSibling.hidden = !((window.given = (window.given || 0) + this.files.length) > 1)">',
+        ).replace("<button onclick=\"document.querySelector('[data-e2e=cover_container]", "<button hidden onclick=\"document.querySelector('[data-e2e=cover_container]")
+        self.assertEqual(body.count("<button hidden"), 1)
+        with self.form(body) as page:
+            page.locator("input[type=file]").first.set_input_files(str(self.video))
+            tiktok._set_cover(page, self.cover)
+            self.assertEqual(page.locator("[data-e2e=cover_container] img").get_attribute("src"), "data:,new")
 
     def test_declines_a_cookie_banner_that_covers_the_form(self):
         banner = """<div id=banner style="position:fixed;inset:0;background:teal">Allow cookies?
@@ -233,11 +308,18 @@ class CliTikTokTests(TikTokCase):
         self.assertEqual(code, 1)
         self.assertIn("not both", err)
 
-    def test_schedule_is_rejected(self):
-        when = (datetime.now(timezone.utc) + timedelta(days=2)).isoformat()
-        code, _, err = self.run_cli("check", self.video, "--to", "tiktok", "--schedule", when)
+    def test_schedule(self):
+        when = (datetime.now(timezone.utc) + timedelta(days=2)).replace(minute=5, second=0, microsecond=0)
+        argv = ("publish", self.video, "--to", "tiktok", "--dry-run", "--schedule")
+        code, out, _ = self.run_cli(*argv, when.isoformat())
+        self.assertEqual(code, 0)
+        self.assertIn("for you to click Schedule", out)
+        code, _, err = self.run_cli(*argv, when.replace(minute=7).isoformat())
         self.assertEqual(code, 1)
-        self.assertIn("TikTok cannot be scheduled", err)
+        self.assertIn("steps of 5 minutes", err)
+        code, _, err = self.run_cli(*argv, when.isoformat(), "--tiktok-private-first")
+        self.assertEqual(code, 1)
+        self.assertIn("not both", err)
 
     def test_missing_login_stops_before_any_upload(self):
         page = mock.Mock()

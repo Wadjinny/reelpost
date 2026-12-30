@@ -41,7 +41,9 @@ accepts when it downloads them. `publish_instagram()` tries that once, through `
 **TikTok.** `tiktok.py` drives TikTok Studio in a visible Chrome with Playwright, in its own profile. The user clicks Post, and
 `_wait_for_post()` watches for it. reelpost may only click it for `--tiktok-private-first`, where a listener in the page blocks the click unless the
 visibility is "Only you". Never extend that to a post other people can see. `cmd_publish` opens the window before the first upload, so a missing
-login stops every platform. The form is found by the page's `data-e2e` names and English labels. The caption is pasted, because typing Enter after a hashtag picks a suggestion. `test_tiktok.py` runs an
+login stops every platform. The form is found by the page's `data-e2e` names and English labels.
+With `--schedule` it sets the date and time, checks what the page shows, and the user clicks Schedule. The caption is pasted, because typing
+Enter after a hashtag picks a suggestion. `test_tiktok.py` runs an
 imitation of the form in hidden Chrome, so a change on TikTok's side does not fail the tests. It is not a default target.
 
 **MCP server.** `mcp_server.py` has one tool per command and runs `python -m reelpost` in a child process, because commands print to stdout, which

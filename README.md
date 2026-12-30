@@ -24,8 +24,8 @@ Permissions are added as use cases, not typed into the login URL. An app created
 
 In the app dashboard, add or customize these use cases and turn the permissions on:
 
-- **Manage everything on your Page:** `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`, `pages_manage_engagement`, `pages_read_user_content`, `business_management`
-- **Manage messaging and content on Instagram:** `instagram_basic`, `instagram_content_publish`
+- **Manage everything on your Page:** `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`, `pages_manage_engagement`, `pages_read_user_content`, `business_management`, `read_insights`
+- **Manage messaging and content on Instagram:** `instagram_basic`, `instagram_content_publish`, `instagram_manage_insights`
 
 `pages_show_list` and `business_management` come with the Page use case. The others are optional until you add them. In Development mode, App Review is not required for an admin of the app.
 
@@ -73,13 +73,13 @@ reelpost auth status
 
 ## YouTube
 
-YouTube Shorts use a separate Google login. In Google Cloud, create an OAuth client of type Desktop, enable YouTube Data API v3, and add this redirect URI:
+YouTube Shorts use a separate Google login. In Google Cloud, create an OAuth client of type Desktop, enable YouTube Data API v3 and YouTube Analytics API, and add this redirect URI:
 
 ```text
 http://localhost:53683/callback
 ```
 
-While the app is in testing, add the Google account as a test user. The login asks for `youtube.upload` and `youtube.readonly`.
+While the app is in testing, add the Google account as a test user. The login asks for `youtube.upload`, `youtube.readonly` and `yt-analytics.readonly`.
 
 ```bash
 export REELPOST_YOUTUBE_CLIENT_ID=your-client-id
@@ -124,7 +124,8 @@ reelpost publish clip.mp4 --to all,tiktok --description "Morning on the canal" -
 - `--yes` does not click Post on TikTok. You do, unless you add `--tiktok-private-first`.
 - `--tiktok-visibility` is `everyone` (the default), `friends`, or `only-you`.
 - `--tiktok-private-first` lets you finish on your phone. reelpost clicks Post itself, visible only to you. Then open the post under the lock icon on your profile in the TikTok app, and set its privacy to Everyone. The computer still has to be on for the upload. The click is blocked unless the page says "Only you".
-- If the caption or the visibility on the page is not what you asked for, reelpost stops and saves `tiktok-error.png` in `~/.config/reelpost`. This usually means that TikTok changed its page.
+- With `--schedule`, reelpost sets the date and time in the form and you click Schedule instead. TikTok only takes times in steps of 5 minutes, and only offers the next days in its calendar. If TikTok answers with "Continue to post?" and a Post now button, cancel, and click Schedule again once its check of the video is done.
+- If the caption, the visibility, or the schedule on the page is not what you asked for, reelpost stops and saves `tiktok-error.png` in `~/.config/reelpost`. This usually means that TikTok changed its page.
 - reelpost answers TikTok's cookie banner with "Decline optional cookies", because the banner covers the form.
 - TikTok crops the cover to 3:4 in the profile grid, so keep text near the middle.
 - The login is a separate Chrome profile in `~/.config/reelpost/tiktok-chrome`. Your own Chrome is not used. Anyone who can read that folder can use the TikTok account.
@@ -180,9 +181,9 @@ cloudflared tunnel token reelpost                          # prints a secret
 
 Set `REELPOST_TUNNEL_HOSTNAME` to the host name and `REELPOST_TUNNEL_TOKEN` to the token. Do not put Cloudflare Access in front of that host name: Meta has to download the image without logging in. Publish one post at a time, because every run uses the same address.
 
-### Facebook schedule
+### Schedule
 
-Instagram cannot be scheduled. Facebook and YouTube can, together or alone:
+Instagram cannot be scheduled. Facebook, YouTube, and TikTok can, together or alone. On TikTok you click Schedule yourself:
 
 ```bash
 reelpost publish clip.mp4 \

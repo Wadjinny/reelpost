@@ -11,6 +11,7 @@ from __future__ import annotations
 import shutil
 import time
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
@@ -22,6 +23,7 @@ _CAPTION = "[data-e2e=caption_container] [contenteditable=true]"
 _COVER = "[data-e2e=cover_container]"
 _VISIBILITY = "[data-e2e=video_visibility_container] [role=combobox]"
 _POST = "[data-e2e=post_video_button]"
+_SCHEDULE = "[data-e2e=schedule_container]"
 _AI_LABEL = "[data-e2e=aigc_container] .Switch__content"
 
 _DECLINE_COOKIES = "Decline optional cookies"
@@ -38,6 +40,14 @@ _PASTE = """(element, text) => {
   element.dispatchEvent(new ClipboardEvent("paste", {clipboardData: data, bubbles: true, cancelable: true}));
 }"""
 _CAPTION_LINES = "element => [...element.querySelectorAll('[data-block=true]')].map(line => line.textContent)"
+# TikTok shows times in the browser's own zone, so the browser converts.
+_LOCAL_TIME = """iso => {
+  const when = new Date(iso);
+  const month = when.toLocaleString("en-US", {month: "long"});
+  const pad = number => String(number).padStart(2, "0");
+  return {month, year: String(when.getFullYear()), day: when.getDate(), hour: pad(when.getHours()), minute: pad(when.getMinutes()),
+    shown: `${month.slice(0, 3)} ${when.getDate()}, ${when.getFullYear()} ${pad(when.getHours())}:${pad(when.getMinutes())}`};
+}"""
 # With `only`, a click is stopped inside the page unless the visibility is exactly that.
 _NOTE_POST_CLICK = """only => document.addEventListener("click", event => {
   if (!event.target.closest("[data-e2e=post_video_button]")) return;
@@ -149,6 +159,7 @@ def publish_tiktok(
     visibility: str = "everyone",
     ai_generated: bool = False,
     private_first: bool = False,
+    schedule_at: datetime | None = None,
     timeout: float = 600,
     review_timeout: float = TT_REVIEW_SECONDS,
     log=lambda _message: None,
@@ -156,9 +167,12 @@ def publish_tiktok(
     """Fill in the form, then wait for the user to click Post.
 
     With `private_first` the post is visible to the user only, and this clicks Post.
+    With `schedule_at` the button says Schedule, the user still clicks it, and TikTok publishes at that time.
     """
     from playwright.sync_api import Error
 
+    if private_first and schedule_at is not None:
+        raise ReelpostError("A private-first TikTok post cannot be scheduled.")
     if private_first:
         visibility = "only-you"
 
@@ -183,10 +197,15 @@ def publish_tiktok(
         if ai_generated:
             step = "turning on the AI-generated label"
             _set_ai_label(page)
+        if schedule_at is not None:
+            step = "setting the schedule"
+            _set_schedule(page, schedule_at)
         step = "waiting for the upload"
         page.locator("[data-e2e=upload_status_container]").get_by_text("Uploaded").wait_for(timeout=timeout * 1000)
         step = "checking the form"
         _check(page, caption, TT_VISIBILITY[visibility])
+        if schedule_at is not None:
+            _check_schedule(page, schedule_at)
         clicks: list[str] = []
         page.expose_function("reelpostPostClicked", clicks.append)
         page.evaluate(_NOTE_POST_CLICK, TT_VISIBILITY["only-you"] if private_first else None)
@@ -201,8 +220,13 @@ def publish_tiktok(
         except Error:
             pass  # The wait below tells whether the click went through.
         return _wait_for_post(page, clicks, caption, min(review_timeout, TT_CONFIRM_SECONDS), confirm=True)
-    log("tiktok: the form is ready. Check it in the Chrome window, then click Post. Close the window to cancel.")
-    return _wait_for_post(page, clicks, caption, review_timeout)
+    button = "Post" if schedule_at is None else "Schedule"
+    log(f"tiktok: the form is ready. Check it in the Chrome window, then click {button}. Close the window to cancel.")
+    result = _wait_for_post(page, clicks, caption, review_timeout)
+    if schedule_at is not None:
+        # What the form was given. The user can still change it before the click.
+        result.update(state="scheduled", publish_at=schedule_at.isoformat())
+    return result
 
 
 def _wait_for_post(page, clicks: list[str], caption: str, timeout: float, *, confirm: bool = False) -> dict:
@@ -279,9 +303,18 @@ def _set_cover(page, cover: Path) -> None:
     # The video input is still in the page, so the image type tells them apart.
     field = page.locator("input[type=file][accept*='image/png']")
     field.wait_for(state="attached")
-    field.set_input_files(str(cover))
-    page.wait_for_timeout(2000)
-    page.get_by_role("button", name="Save", exact=True).click()
+    save = page.get_by_role("button", name="Save", exact=True)
+    for _ in range(3):
+        # A busy page can ignore the image. Save only appears once the page has it.
+        field.set_input_files(str(cover))
+        page.wait_for_timeout(2000)
+        if save.is_visible():
+            break
+        page.wait_for_timeout(3000)
+        if save.is_visible():
+            break
+        field.set_input_files([])  # Chrome reports no change when the same file is set again.
+    save.click()
     for _ in range(40):
         if preview.get_attribute("src") != before:
             return
@@ -299,6 +332,55 @@ def _set_ai_label(page) -> None:
     page.wait_for_timeout(500)
     if switch.get_attribute("aria-checked") != "true":
         raise ReelpostError("The label stayed off.")
+
+
+def _set_schedule(page, when: datetime) -> None:
+    box = page.locator(_SCHEDULE)
+    box.get_by_text("Schedule", exact=True).click()
+    # TikTok asks once whether it may keep the video until then.
+    _dismiss(page, "Allow")
+    local = page.evaluate(_LOCAL_TIME, when.isoformat())
+    if int(local["minute"]) % 5:
+        raise ReelpostError("TikTok only offers times in steps of 5 minutes.")
+    box.get_by_label("Select date").click()
+    title = page.locator(".DatePicker__title")
+    for _ in range(3):
+        if title.inner_text().split() == [local["month"], local["year"]]:
+            break
+        page.get_by_role("button", name="Next month").click()
+        page.wait_for_timeout(300)
+    # Days of the months before and after are in the grid too, with the same number.
+    day = page.locator(".DatePicker__day[data-outside=false]").get_by_text(str(local["day"]), exact=True)
+    if not day.count() or day.is_disabled():
+        raise ReelpostError(f"TikTok does not offer {local['shown']}. It only schedules a limited number of days ahead.")
+    day.click()
+    _close_picker(page, box.get_by_label("Select date"))
+    picker = box.get_by_label("Select time")
+    picker.click()
+    for part, name in enumerate(("hour", "minute")):
+        option = page.get_by_role("option", name=f"{name.title()}s {local[name]}", exact=True)
+        for _ in range(3):
+            # The lists scroll to the current time, and a click during that lands on another one.
+            page.wait_for_timeout(700)
+            if picker.inner_text().strip().split(":")[part] == local[name]:
+                break
+            option.click()
+    _close_picker(page, picker)
+
+
+def _close_picker(page, picker) -> None:
+    page.wait_for_timeout(500)
+    if picker.get_attribute("aria-expanded") == "true":
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(300)
+
+
+def _check_schedule(page, when: datetime) -> None:
+    wanted = page.evaluate(_LOCAL_TIME, when.isoformat())["shown"]
+    box = page.locator(_SCHEDULE)
+    shown = " ".join(box.get_by_label(f"Select {part}").inner_text().strip() for part in ("date", "time"))
+    if shown != wanted or page.locator(_POST).inner_text().strip() != "Schedule":
+        raise ReelpostError(f"TikTok would publish at {shown!r} instead of {wanted!r}.")
 
 
 def _check(page, caption: str, label: str) -> None:
