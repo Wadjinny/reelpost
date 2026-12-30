@@ -1,4 +1,4 @@
-"""Serve one JPEG through a short-lived Cloudflare tunnel.
+"""Serve one JPEG through a Cloudflare tunnel that runs only while a post is published.
 
 Instagram downloads cover_url from its own servers, so a file on this machine
 is not enough. The video itself is uploaded straight to Meta and does not go
@@ -68,12 +68,18 @@ def start_cover_server(path: Path) -> ThreadingHTTPServer:
 
 
 @contextmanager
-def public_cover(path: Path, *, timeout: float = 45):
+def public_cover(path: Path, *, hostname: str | None = None, token: str | None = None, timeout: float = 45):
+    """Yield a public URL for the cover: on hostname through your own tunnel, or on a random trycloudflare.com name."""
+    if bool(hostname) != bool(token):
+        raise ReelpostError("Set both REELPOST_TUNNEL_HOSTNAME and REELPOST_TUNNEL_TOKEN, or neither.")
     server = start_cover_server(path)
     process = None
     try:
         local = f"http://127.0.0.1:{server.server_address[1]}"
-        process, base = start_quick_tunnel(local, timeout=timeout)
+        if hostname and token:
+            process, base = start_named_tunnel(local, token), f"https://{hostname}"
+        else:
+            process, base = start_quick_tunnel(local, timeout=timeout)
         url = base.rstrip("/") + "/cover.jpg"
         wait_until_reachable(url, path.read_bytes(), process)
         yield url
@@ -84,13 +90,29 @@ def public_cover(path: Path, *, timeout: float = 45):
         server.server_close()
 
 
-def start_quick_tunnel(local_url: str, *, timeout: float = 45):
+def _find_cloudflared() -> str:
     binary = shutil.which("cloudflared")
     if not binary:
         raise ReelpostError(
             "Instagram has to download the cover from a public URL, and cloudflared was not found. "
             "Install cloudflared, or pass --thumbnail-url with a public JPEG."
         )
+    return binary
+
+
+def start_named_tunnel(local_url: str, token: str) -> subprocess.Popen:
+    return subprocess.Popen(
+        [_find_cloudflared(), "tunnel", "--no-autoupdate", "run", "--url", local_url],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        # In the environment, not in the arguments, which other programs can read.
+        env={**os.environ, "TUNNEL_TOKEN": token},
+        start_new_session=True,
+    )
+
+
+def start_quick_tunnel(local_url: str, *, timeout: float = 45):
+    binary = _find_cloudflared()
     process = subprocess.Popen(
         [binary, "tunnel", "--url", local_url, "--no-autoupdate"],
         stdout=subprocess.PIPE,

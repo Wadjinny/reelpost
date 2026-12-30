@@ -788,7 +788,11 @@ def _cover_context(job: Job):
         if job.cover is None:
             raise ReelpostError("Missing thumbnail file for Instagram.")
         _log("Opening a temporary public URL for the Instagram cover and checking it. This can take 2 minutes.")
-        return public_cover(job.cover.path)
+        return public_cover(
+            job.cover.path,
+            hostname=_env("REELPOST_TUNNEL_HOSTNAME"),
+            token=_env("REELPOST_TUNNEL_TOKEN"),
+        )
     return nullcontext(job.thumbnail_url)
 
 

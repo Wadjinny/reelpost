@@ -146,6 +146,19 @@ reelpost check clip.mp4 --thumbnail cover.jpg --tags berlin
 
 JPEG, PNG, and WebP are accepted. PNG and WebP are converted to JPEG. The file is kept small enough for every selected platform: 8 MB for Instagram, 10 MB for Facebook, and 2 MB for YouTube. With all three selected, that means 2 MB. A 9:16 image avoids cropping.
 
+### Your own tunnel
+
+`trycloudflare.com` addresses are free but sometimes never start working. With a domain on Cloudflare, use a tunnel of your own instead. It runs only while a post is published.
+
+```bash
+cloudflared tunnel login                                   # choose the domain in the browser
+cloudflared tunnel create reelpost
+cloudflared tunnel route dns reelpost reelpost-cover.example.com
+cloudflared tunnel token reelpost                          # prints a secret
+```
+
+Set `REELPOST_TUNNEL_HOSTNAME` to the host name and `REELPOST_TUNNEL_TOKEN` to the token. Do not put Cloudflare Access in front of that host name: Meta has to download the image without logging in. Publish one post at a time, because every run uses the same address.
+
 ### Facebook schedule
 
 Instagram cannot be scheduled. Facebook and YouTube can, together or alone:
