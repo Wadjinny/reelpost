@@ -48,3 +48,11 @@ YT_DESCRIPTION_BYTES = 5000
 YT_TAGS_LIMIT = 500
 YT_COVER_MAX_BYTES = 2 * 1024 * 1024
 YT_CATEGORY_ID = "22"
+
+# TikTok's API only posts publicly for audited apps, so reelpost fills in this page instead.
+# The labels it looks for are the English ones.
+TT_UPLOAD_URL = "https://www.tiktok.com/tiktokstudio/upload?lang=en"
+TT_VISIBILITY = {"everyone": "Everyone", "friends": "Friends", "only-you": "Only you"}
+TT_MAX_SECONDS = 60 * 60
+TT_REVIEW_SECONDS = 30 * 60
+TT_CONFIRM_SECONDS = 2 * 60
