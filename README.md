@@ -246,10 +246,10 @@ Instagram allows 50 API posts per account per rolling 24 hours. Facebook allows 
 The server can run on one machine that is always on, while clients elsewhere reach it, for example over SSH. The videos are then often somewhere else. Set `REELPOST_FETCH_COMMAND` to a command that gets a path as its last argument and writes that file to stdout:
 
 ```bash
-REELPOST_FETCH_COMMAND="ssh -T files.example cat --"
+REELPOST_FETCH_COMMAND="ssh -T -i /home/me/.ssh/reelpost_files files.example"
 ```
 
-reelpost runs it only for a video or cover that is not on its own machine, and keeps the copy for a day in `~/.config/reelpost/fetched`. A client chooses the path, so let the command serve only the folder you mean to share.
+reelpost runs it only for a video or cover that is not on its own machine, and keeps the copy for a day in `~/.config/reelpost/fetched`. A client chooses the path, and `ssh` hands it to a shell on the other machine. Give that key a forced command (`command="...",restrict` in `authorized_keys`) that reads the path from `SSH_ORIGINAL_COMMAND` and serves only the folder you mean to share.
 
 On Linux without a screen, TikTok needs a virtual desktop. Set `DISPLAY` to it, and look at that desktop to log in.
 
