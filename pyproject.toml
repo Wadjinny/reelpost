@@ -11,10 +11,12 @@ requires-python = ">=3.11"
 dependencies = [
   "requests>=2.32",
   "pillow>=10",
+  "mcp>=2.4,<3",
 ]
 
 [project.scripts]
 reelpost = "reelpost.cli:console_main"
+reelpost-mcp = "reelpost.mcp_server:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
