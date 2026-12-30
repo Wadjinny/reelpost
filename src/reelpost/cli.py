@@ -48,6 +48,7 @@ from reelpost.constants import (
 from reelpost.cover_host import public_cover
 from reelpost.errors import ReelpostError
 from reelpost.facebook import publish_facebook, upload_thumbnail
+from reelpost.fetch import local_file
 from reelpost.graph import GraphClient, normalize_version
 from reelpost.instagram import publish_instagram, read_quota
 from reelpost.media import (
@@ -574,7 +575,7 @@ def cmd_thumbnail(args: argparse.Namespace) -> int:
         raise ReelpostError("Refusing to set a cover without --yes when stdin is not a terminal.")
     settings = _settings(args)
     limit = YT_COVER_MAX_BYTES if args.to == "youtube" else FB_COVER_MAX_BYTES
-    asset = prepare_cover(Path(args.thumbnail), limit)
+    asset = prepare_cover(local_file(args.thumbnail), limit)
     try:
         if args.to == "youtube":
             session = requests.Session()
@@ -627,7 +628,7 @@ def assemble(args: argparse.Namespace, *, online: bool) -> Job:
             "A scheduled YouTube Short is private until the chosen time, then becomes public. "
             "Drop --privacy unlisted, or drop --schedule."
         )
-    info = inspect_video(Path(args.video))
+    info = inspect_video(local_file(args.video))
     errors, warnings = limits_for(info, targets)
     title = args.title
     if "youtube" in targets:
@@ -871,7 +872,7 @@ def _cover(args, targets: list[str], *, online: bool):
     max_bytes = cover_limit(targets)
     warnings: list[str] = []
     if args.thumbnail:
-        asset = prepare_cover(Path(args.thumbnail), max_bytes)
+        asset = prepare_cover(local_file(args.thumbnail), max_bytes)
         warning = cover_warning(asset.width, asset.height)
         if warning:
             warnings.append(warning)

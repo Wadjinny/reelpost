@@ -44,6 +44,9 @@ imitation of the form in hidden Chrome, so a change on TikTok's side does not fa
 
 **MCP server.** `mcp_server.py` has one tool per command and runs `python -m reelpost` in a child process, because commands print to stdout, which
 carries the protocol. Its stdin must stay a closed pipe: on Windows `isatty()` is true for `DEVNULL`, which skips the refusal to publish without `--yes`.
+`publish` writes to files in `jobs/` instead of pipes, so it can outlast the call (`WAIT_SECONDS`) and the server. `publish_status` reads them, and is the one tool without a command.
+
+**Files from another machine.** `fetch.local_file()` runs `REELPOST_FETCH_COMMAND` for a video or cover that is not here. Every option that takes such a file must go through it.
 
 **Settings.** `config.py` reads `~/.config/reelpost/config.json` (or `REELPOST_CONFIG_DIR`), then environment variables override it. The app
 secret and the Google client secret are never saved. `GraphClient._redact` keeps the token out of Meta error messages.

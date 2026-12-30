@@ -57,6 +57,8 @@ class McpServerTests(unittest.IsolatedAsyncioTestCase):
         async with Client(mcp_server.server) as client:
             listed = await client.list_tools()
         tools = {tool.name: set(tool.input_schema["properties"]) for tool in listed.tools}
+        # The command line waits for publish, so it has nothing to ask about later.
+        self.assertEqual(tools.pop("publish_status"), {"job"})
         self.assertEqual(tools, cli_commands(build_parser()))
 
     async def test_status_hides_the_token(self):
@@ -97,6 +99,35 @@ class McpServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result.is_error)
         self.assertIn('"video_id": "1"', result.content[0].text)
         self.assertIn("youtube failed", result.content[0].text)
+
+    async def test_a_long_publish_continues_after_the_call(self):
+        gate = Path(self.tmp.name) / "gate"
+        script = (
+            "import pathlib, sys, time\nprint('uploading', file=sys.stderr, flush=True)\n"
+            f"while not pathlib.Path({str(gate)!r}).exists(): time.sleep(0.05)\n"
+            "print('{\"facebook\": {\"video_id\": \"1\"}}')"
+        )
+        real = asyncio.create_subprocess_exec
+
+        async def fake(_python, *_argv, **kwargs):
+            return await real(sys.executable, "-c", script, **kwargs)
+
+        with (
+            mock.patch("reelpost.mcp_server.asyncio.create_subprocess_exec", fake),
+            mock.patch("reelpost.mcp_server.WAIT_SECONDS", 1.5),
+        ):
+            first = (await self.call("publish", video=self.video, yes=True)).structured_content
+            self.assertTrue(first["running"])
+            self.assertEqual(first["log"], ["uploading"])
+            again = (await self.call("publish_status", job=first["job"])).structured_content
+            self.assertTrue(again["running"])
+        gate.touch()
+        done = (await self.call("publish_status", job=first["job"])).structured_content
+        self.assertEqual(done["result"], {"facebook": {"video_id": "1"}})
+
+    async def test_publish_status_only_takes_a_job(self):
+        for job in ("../../etc", "0" * 32):
+            self.assertTrue((await self.call("publish_status", job=job)).is_error)
 
     async def test_cancelling_stops_the_command(self):
         started = []

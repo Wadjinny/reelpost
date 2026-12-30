@@ -222,7 +222,7 @@ Instagram allows 50 API posts per account per rolling 24 hours. Facebook allows 
 
 ## MCP server
 
-`reelpost-mcp` lets an AI client use reelpost over stdio. Every command is a tool: `auth_status`, `auth_login`, `auth_youtube`, `auth_tiktok`, `auth_logout`, `accounts`, `check`, `publish`, and `thumbnail`.
+`reelpost-mcp` lets an AI client use reelpost over stdio. Every command is a tool: `auth_status`, `auth_login`, `auth_youtube`, `auth_tiktok`, `auth_logout`, `accounts`, `check`, `publish`, and `thumbnail`. `publish_status` is the only extra one.
 
 ```json
 {
@@ -238,7 +238,20 @@ Instagram allows 50 API posts per account per rolling 24 hours. Facebook allows 
 - Run it on the machine that has the videos and a browser. The login tools open that browser.
 - It uses the same saved login as the command line, and loads `.env` from the `--directory` folder.
 - `publish` and `thumbnail` refuse to change anything unless `yes` is true. The client is told to show you a `dry_run` plan first, but nothing forces it to, so keep your client's approval prompt on for these two.
+- `publish` answers within 4 minutes, because some clients give up after 5. If it is still working it returns a `job`, and `publish_status` waits for the rest. The publish goes on even if the client disconnects in between. Results stay in `~/.config/reelpost/jobs` for a week.
 - App ids, secrets, and the Graph version are not tool options. Set them in the environment. `--paste` is only on the command line.
+
+### One server for several machines
+
+The server can run on one machine that is always on, while clients elsewhere reach it, for example over SSH. The videos are then often somewhere else. Set `REELPOST_FETCH_COMMAND` to a command that gets a path as its last argument and writes that file to stdout:
+
+```bash
+REELPOST_FETCH_COMMAND="ssh -T files.example cat --"
+```
+
+reelpost runs it only for a video or cover that is not on its own machine, and keeps the copy for a day in `~/.config/reelpost/fetched`. A client chooses the path, so let the command serve only the folder you mean to share.
+
+On Linux without a screen, TikTok needs a virtual desktop. Set `DISPLAY` to it, and look at that desktop to log in.
 
 ## Tests
 
