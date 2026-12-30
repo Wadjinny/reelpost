@@ -78,8 +78,9 @@ class ConfigTests(unittest.TestCase):
 
     def test_config_file_is_private_and_env_wins(self):
         save_settings(Settings(page_id="from-file", page_access_token="secret-token"))
-        mode = Path(self.tmp.name, "config.json").stat().st_mode
-        self.assertEqual(stat.S_IMODE(mode), 0o600)
+        if os.name == "posix":  # Windows does not apply Unix file modes
+            mode = Path(self.tmp.name, "config.json").stat().st_mode
+            self.assertEqual(stat.S_IMODE(mode), 0o600)
         os.environ["REELPOST_PAGE_ID"] = "from-env"
         settings = load_settings()
         self.assertEqual(settings.page_id, "from-env")

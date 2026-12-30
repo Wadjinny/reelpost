@@ -19,8 +19,6 @@ uv run reelpost publish clip.mp4 --dry-run                     # prints the plan
 - There is no linter or type checker.
 - `publish` and `thumbnail` change public accounts, and `publish` posts publicly by default. `auth login`, `auth youtube` and `accounts` contact
   Meta or Google. Run these only when the user asks, and never add `--yes` on your own. `auth logout` deletes the saved login.
-- Two tests fail for reasons outside the code: `test_schedule_allows_youtube_and_rejects_instagram` has a fixed date (2026-10-29) that has passed,
-  and `test_config_file_is_private_and_env_wins` checks Unix file permissions, so it fails on Windows.
 
 ## Architecture
 

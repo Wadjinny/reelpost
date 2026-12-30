@@ -4,6 +4,7 @@ import json
 import os
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -73,7 +74,7 @@ class CliTests(unittest.TestCase):
 
     def test_publish_requires_yes_when_stdin_is_not_a_terminal(self):
         stderr = io.StringIO()
-        with contextlib.redirect_stderr(stderr):
+        with mock.patch("sys.stdin", io.StringIO()), contextlib.redirect_stderr(stderr):
             code = main(["publish", str(self.video), "--description", "Hello"])
         self.assertEqual(code, 1)
         self.assertIn("--yes", stderr.getvalue())
@@ -229,17 +230,18 @@ class CliTests(unittest.TestCase):
         self.assertNotIn("#Shorts", calls["caption"])
 
     def test_schedule_allows_youtube_and_rejects_instagram(self):
+        tomorrow = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat(timespec="minutes")
         stdout = io.StringIO()
         with contextlib.redirect_stdout(stdout):
             ok = main(
-                ["check", str(self.video), "--to", "youtube", "--schedule", "2026-10-29T09:00+01:00", "--description", "Tomorrow"]
+                ["check", str(self.video), "--to", "youtube", "--schedule", tomorrow, "--description", "Tomorrow"]
             )
         self.assertEqual(ok, 0)
         self.assertIn("Ready.", stdout.getvalue())
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr):
             blocked = main(
-                ["check", str(self.video), "--to", "instagram,youtube", "--schedule", "2026-10-29T09:00+01:00"]
+                ["check", str(self.video), "--to", "instagram,youtube", "--schedule", tomorrow]
             )
         self.assertEqual(blocked, 1)
         self.assertIn("Instagram cannot be scheduled", stderr.getvalue())
