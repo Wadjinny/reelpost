@@ -43,6 +43,7 @@ def publish_instagram(
     collaborators: list[str] | None = None,
     location_id: str | None = None,
     ai_generated: bool = False,
+    share_video=None,
     timeout: float = 600,
     log=None,
     on_bytes=None,
@@ -53,11 +54,14 @@ def publish_instagram(
 
     A Page access token for the Page linked to the professional account is the
     token Meta documents for Instagram API with Facebook Login.
+
+    `share_video` opens a context that yields a public URL for the video. Meta's
+    upload server rejects some valid files that Instagram accepts when it
+    downloads them itself, so that is tried once when the upload fails.
     """
     log = log or (lambda _message: None)
     data: dict[str, str] = {
         "media_type": "REELS",
-        "upload_type": "resumable",
         "share_to_feed": "true" if share_to_feed else "false",
     }
     if caption:
@@ -74,10 +78,7 @@ def publish_instagram(
         data["is_ai_generated"] = "true"
 
     log("creating the Instagram Reel container")
-    created = client.post(f"/{ig_user_id}/media", data)
-    container_id = str(created.get("id") or "")
-    if not container_id:
-        raise ReelpostError("Instagram did not return a media container id.")
+    container_id, created = _create_container(client, ig_user_id, {**data, "upload_type": "resumable"})
     upload_url = created.get("uri") or (
         f"https://rupload.facebook.com/ig-api-upload/{client.version}/{container_id}"
     )
@@ -86,17 +87,25 @@ def publish_instagram(
         body = client.get(f"/{container_id}", {"fields": "video_status"})
         return bytes_from_video_status(body.get("video_status"))
 
-    upload_with_resume(client, upload_url, video, read_offset, log=log, on_bytes=on_bytes)
-    log("waiting for Instagram to finish processing the video")
-    _poll_container(
-        client,
-        container_id,
-        accept={"FINISHED"},
-        timeout=timeout,
-        log=log,
-        sleep=sleep,
-        now=now,
-    )
+    fields = "id,status,status_code,video_status"
+    waiting = {"timeout": timeout, "log": log, "sleep": sleep, "now": now}
+    try:
+        upload_with_resume(client, upload_url, video, read_offset, log=log, on_bytes=on_bytes)
+    except ReelpostError as exc:
+        if share_video is None:
+            raise
+        log(f"instagram rejected the upload ({exc}). Letting it download the video instead. This can take 5 minutes.")
+        # Instagram refuses to report video_status for a video it downloads.
+        fields = "id,status,status_code"
+        try:
+            with share_video() as video_url:
+                container_id, _ = _create_container(client, ig_user_id, {**data, "video_url": video_url})
+                _poll_container(client, container_id, accept={"FINISHED"}, fields=fields, **waiting)
+        except ReelpostError as second:
+            raise ReelpostError(f"Upload: {exc} Download by Instagram: {second}") from second
+    else:
+        log("waiting for Instagram to finish processing the video")
+        _poll_container(client, container_id, accept={"FINISHED"}, fields=fields, **waiting)
     log("publishing the Instagram Reel")
     published = client.post(f"/{ig_user_id}/media_publish", {"creation_id": container_id})
     media_id = str(published.get("id") or "")
@@ -104,15 +113,7 @@ def publish_instagram(
         raise ReelpostError(f"Instagram did not return a media id for container {container_id}.")
     confirmed = True
     try:
-        _poll_container(
-            client,
-            container_id,
-            accept={"PUBLISHED"},
-            timeout=timeout,
-            log=log,
-            sleep=sleep,
-            now=now,
-        )
+        _poll_container(client, container_id, accept={"PUBLISHED"}, fields=fields, **waiting)
     except ReelpostError as exc:
         if str(exc).startswith("Timed out"):
             confirmed = False
@@ -128,6 +129,14 @@ def publish_instagram(
     }
 
 
+def _create_container(client: GraphClient, ig_user_id: str, data: dict) -> tuple[str, dict]:
+    created = client.post(f"/{ig_user_id}/media", data)
+    container_id = str(created.get("id") or "")
+    if not container_id:
+        raise ReelpostError("Instagram did not return a media container id.")
+    return container_id, created
+
+
 def _permalink(client: GraphClient, media_id: str) -> str | None:
     try:
         info = client.get(f"/{media_id}", {"fields": "permalink"})
@@ -137,7 +146,7 @@ def _permalink(client: GraphClient, media_id: str) -> str | None:
     return str(permalink) if permalink else None
 
 
-def _poll_container(client, container_id, *, accept, timeout, log, sleep, now, interval: float = 5) -> dict:
+def _poll_container(client, container_id, *, accept, fields, timeout, log, sleep, now, interval: float = 5) -> dict:
     deadline = now() + timeout
     last_text = None
     while True:
@@ -145,7 +154,7 @@ def _poll_container(client, container_id, *, accept, timeout, log, sleep, now, i
         try:
             body = client.get(
                 f"/{container_id}",
-                {"fields": "id,status,status_code,video_status"},
+                {"fields": fields},
             )
         except (GraphAPIError, requests.RequestException) as exc:
             if not is_temporary(exc):

@@ -7,7 +7,7 @@ from unittest import mock
 
 import requests
 
-from reelpost.cover_host import public_cover, stop_process, wait_until_reachable
+from reelpost.cover_host import public_files, start_file_server, stop_process, wait_until_reachable
 from reelpost.errors import ReelpostError
 
 
@@ -33,7 +33,7 @@ class StopTunnelTests(unittest.TestCase):
         process.wait()
         stop_process(process)
 
-    def test_public_cover_closes_the_tunnel_without_raising(self):
+    def test_public_files_closes_the_tunnel_without_raising(self):
         process = self._start_process()
         with tempfile.TemporaryDirectory() as tmp:
             cover = Path(tmp) / "cover.jpg"
@@ -45,13 +45,13 @@ class StopTunnelTests(unittest.TestCase):
                 ),
                 mock.patch("reelpost.cover_host.wait_until_reachable") as check,
             ):
-                with public_cover(cover) as url:
-                    self.assertEqual(url, "https://demo.trycloudflare.com/cover.jpg")
+                with public_files(cover=cover) as urls:
+                    self.assertEqual(urls.cover_url, "https://demo.trycloudflare.com/cover.jpg")
                     self.assertIsNone(process.poll())
-                    check.assert_called_once_with(url, b"jpeg", process)
+                    check.assert_called_once_with(urls.cover_url, b"jpeg", process)
         self.assertIsNotNone(process.poll())
 
-    def test_public_cover_closes_the_tunnel_when_the_url_does_not_work(self):
+    def test_public_files_closes_the_tunnel_when_the_url_does_not_work(self):
         process = self._start_process()
         with tempfile.TemporaryDirectory() as tmp:
             cover = Path(tmp) / "cover.jpg"
@@ -61,7 +61,7 @@ class StopTunnelTests(unittest.TestCase):
                 mock.patch("reelpost.cover_host.wait_until_reachable", side_effect=ReelpostError("no")),
                 self.assertRaises(ReelpostError),
             ):
-                with public_cover(cover):
+                with public_files(cover=cover):
                     self.fail("the cover must not be used")
         self.assertIsNotNone(process.poll())
 
@@ -76,8 +76,8 @@ class StopTunnelTests(unittest.TestCase):
                 mock.patch("reelpost.cover_host.start_quick_tunnel") as quick,
                 mock.patch("reelpost.cover_host.wait_until_reachable"),
             ):
-                with public_cover(cover, hostname="cover.example.com", token="SECRET-TOKEN") as url:
-                    self.assertEqual(url, "https://cover.example.com/cover.jpg")
+                with public_files(cover=cover, hostname="cover.example.com", token="SECRET-TOKEN") as urls:
+                    self.assertEqual(urls.cover_url, "https://cover.example.com/cover.jpg")
         quick.assert_not_called()
         self.assertNotIn("SECRET-TOKEN", " ".join(popen.call_args.args[0]))
         self.assertEqual(popen.call_args.kwargs["env"]["TUNNEL_TOKEN"], "SECRET-TOKEN")
@@ -86,8 +86,38 @@ class StopTunnelTests(unittest.TestCase):
     def test_own_tunnel_needs_both_settings(self):
         for settings in ({"hostname": "cover.example.com"}, {"token": "SECRET-TOKEN"}):
             with self.subTest(settings), self.assertRaisesRegex(ReelpostError, "Set both"):
-                with public_cover(Path("cover.jpg"), **settings):
+                with public_files(cover=Path("cover.jpg"), **settings):
                     self.fail("the cover must not be used")
+
+
+class VideoTests(unittest.TestCase):
+    def test_serves_only_the_named_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            video = Path(tmp) / "clip.mp4"
+            video.write_bytes(b"0123456789" * 300_000)
+            server = start_file_server({"/abc.mp4": (video, "video/mp4")})
+            try:
+                base = f"http://127.0.0.1:{server.server_address[1]}"
+                answer = requests.get(base + "/abc.mp4", timeout=5)
+                self.assertEqual(answer.content, video.read_bytes())
+                self.assertEqual(answer.headers["Content-Type"], "video/mp4")
+                self.assertEqual(requests.get(base + "/ready", timeout=5).content, b"reelpost")
+                self.assertEqual(requests.get(base + "/cover.jpg", timeout=5).status_code, 404)
+                self.assertEqual(requests.get(base + "/clip.mp4", timeout=5).status_code, 404)
+            finally:
+                server.shutdown()
+                server.server_close()
+
+    def test_a_video_alone_gets_an_address_nobody_can_guess(self):
+        with (
+            mock.patch("reelpost.cover_host.start_quick_tunnel", return_value=(mock.Mock(), "https://demo.invalid")),
+            mock.patch("reelpost.cover_host.stop_process"),
+            mock.patch("reelpost.cover_host.wait_until_reachable") as check,
+            public_files(video=Path("clip.MP4")) as urls,
+        ):
+            self.assertIsNone(urls.cover_url)
+            self.assertRegex(urls.video_url, r"^https://demo\.invalid/[0-9a-f]{32}\.mp4$")
+            self.assertEqual(check.call_args.args[:2], ("https://demo.invalid/ready", b"reelpost"))
 
 
 class ReachableTests(unittest.TestCase):

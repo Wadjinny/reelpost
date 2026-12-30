@@ -14,6 +14,7 @@ from mp4util import write_movie
 from reelpost.cli import main
 from reelpost.config import save_settings
 from reelpost.config import Settings
+from reelpost.cover_host import PublicFiles
 from reelpost.errors import ReelpostError
 
 
@@ -143,6 +144,8 @@ class CliTests(unittest.TestCase):
 
         def fake_instagram(client, ig_user_id, video, caption, **kwargs):
             calls["instagram"] = {"ig_user_id": ig_user_id, "caption": caption, "cover_url": kwargs["cover_url"]}
+            with kwargs["share_video"]() as url:
+                calls["instagram"]["video_url"] = url
             return {"media_id": "55", "permalink": "https://www.instagram.com/reel/abc/", "confirmed": True}
 
         def fake_youtube(_session, _token, _video, caption, **kwargs):
@@ -161,8 +164,8 @@ class CliTests(unittest.TestCase):
             }
 
         @contextlib.contextmanager
-        def fake_cover(_path, **_kwargs):
-            yield "https://cover.example/cover.jpg"
+        def fake_cover(**_kwargs):
+            yield PublicFiles("https://cover.example/cover.jpg", "https://cover.example/video.mp4")
 
         stdout = io.StringIO()
         with (
@@ -170,7 +173,7 @@ class CliTests(unittest.TestCase):
             mock.patch("reelpost.cli.publish_instagram", fake_instagram),
             mock.patch("reelpost.cli.publish_youtube", fake_youtube),
             mock.patch("reelpost.cli.ensure_youtube_token", return_value="yt-token"),
-            mock.patch("reelpost.cli.public_cover", fake_cover),
+            mock.patch("reelpost.cli.public_files", fake_cover),
             mock.patch("reelpost.cli.read_quota", return_value=(1, 50)),
             contextlib.redirect_stdout(stdout),
         ):
@@ -196,6 +199,8 @@ class CliTests(unittest.TestCase):
         self.assertEqual(calls["facebook"]["page_id"], "10")
         self.assertEqual(calls["instagram"]["ig_user_id"], "20")
         self.assertEqual(calls["instagram"]["cover_url"], "https://cover.example/cover.jpg")
+        # The tunnel of the cover also serves the video. A second one on the same host name would clash with it.
+        self.assertEqual(calls["instagram"]["video_url"], "https://cover.example/video.mp4")
         self.assertTrue(str(calls["facebook"]["thumbnail"]).endswith("cover.jpg"))
         payload = json.loads(stdout.getvalue())
         self.assertEqual(payload["facebook"]["video_id"], "99")
@@ -210,7 +215,7 @@ class CliTests(unittest.TestCase):
             mock.patch("reelpost.cli.publish_instagram") as instagram,
             mock.patch("reelpost.cli.publish_youtube") as youtube,
             mock.patch("reelpost.cli.ensure_youtube_token", return_value="yt-token"),
-            mock.patch("reelpost.cli.public_cover", side_effect=ReelpostError("cover URL does not work")),
+            mock.patch("reelpost.cli.public_files", side_effect=ReelpostError("cover URL does not work")),
             mock.patch("reelpost.cli.read_quota", return_value=(1, 50)),
             contextlib.redirect_stderr(stderr),
         ):

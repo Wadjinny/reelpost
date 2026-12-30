@@ -24,6 +24,8 @@ _VISIBILITY = "[data-e2e=video_visibility_container] [role=combobox]"
 _POST = "[data-e2e=post_video_button]"
 _AI_LABEL = "[data-e2e=aigc_container] .Switch__content"
 
+_DECLINE_COOKIES = "Decline optional cookies"
+
 # How long to look for a message that TikTok only shows the first time.
 _NOTICE_MS = 3000
 # How long to wait for the list of posts, which only provides the link.
@@ -162,6 +164,10 @@ def publish_tiktok(
 
     step = "adding the video"
     try:
+        # A new profile gets a cookie banner that covers the lower half of the form. It can appear at any time.
+        page.add_locator_handler(
+            page.get_by_role("button", name=_DECLINE_COOKIES, exact=True), lambda button: button.click()
+        )
         log("tiktok: adding the video")
         page.locator("input[type=file]").first.set_input_files(str(video))
         page.locator(_VISIBILITY).wait_for(timeout=60_000)

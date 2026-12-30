@@ -12,7 +12,7 @@ from reelpost.accounts import choose_page, public_page
 from reelpost.auth import _oauth_server, build_login_url, parse_oauth_redirect
 from reelpost.config import load_settings, save_settings
 from reelpost.config import Settings
-from reelpost.cover_host import find_trycloudflare_url, make_cover_handler, start_cover_server
+from reelpost.cover_host import find_trycloudflare_url, start_file_server
 from reelpost.errors import ReelpostError
 from reelpost.schedule import parse_schedule
 
@@ -125,7 +125,7 @@ class CoverHostTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "cover.jpg"
             Image.new("RGB", (90, 160), "red").save(path, "JPEG")
-            server = start_cover_server(path)
+            server = start_file_server({"/cover.jpg": (path, "image/jpeg")})
             self.addCleanup(server.shutdown)
             self.addCleanup(server.server_close)
             port = server.server_address[1]
@@ -134,4 +134,3 @@ class CoverHostTests(unittest.TestCase):
                 self.assertEqual(response.read(), path.read_bytes())
             with self.assertRaises(urllib.error.HTTPError):
                 urllib.request.urlopen(f"http://127.0.0.1:{port}/other.jpg")
-        self.assertTrue(make_cover_handler(path))

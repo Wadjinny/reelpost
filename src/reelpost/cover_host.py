@@ -1,14 +1,16 @@
-"""Serve one JPEG through a Cloudflare tunnel that runs only while a post is published.
+"""Serve the Instagram cover, and the video when needed, through a Cloudflare tunnel that runs only while posting.
 
 Instagram downloads cover_url from its own servers, so a file on this machine
-is not enough. The video itself is uploaded straight to Meta and does not go
-through the tunnel.
+is not enough. The video is uploaded straight to Meta. It only goes through the
+tunnel when Meta rejects that upload.
 """
 
 from __future__ import annotations
 
+import io
 import os
 import re
+import secrets
 import shutil
 import signal
 import subprocess
@@ -19,6 +21,7 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from queue import Empty, Queue
+from typing import NamedTuple
 from urllib.parse import urlparse
 
 import requests
@@ -26,6 +29,7 @@ import requests
 from reelpost.errors import ReelpostError
 
 _TUNNEL_URL = re.compile(r"https://[A-Za-z0-9-]+\.trycloudflare\.com")
+_READY = b"reelpost"
 
 
 def find_trycloudflare_url(text: str) -> str | None:
@@ -33,7 +37,14 @@ def find_trycloudflare_url(text: str) -> str | None:
     return match.group(0) if match else None
 
 
-def make_cover_handler(path: Path):
+class PublicFiles(NamedTuple):
+    cover_url: str | None = None
+    video_url: str | None = None
+
+
+def make_file_handler(files: dict[str, tuple[Path, str]]):
+    """Serve each path in `files`, and /ready to tell whether the tunnel works."""
+
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):  # noqa: N802
             self._serve(write_body=True)
@@ -42,17 +53,27 @@ def make_cover_handler(path: Path):
             self._serve(write_body=False)
 
         def _serve(self, write_body: bool) -> None:
-            if urlparse(self.path).path != "/cover.jpg":
+            name = urlparse(self.path).path
+            if name == "/ready":
+                self._send(io.BytesIO(_READY), len(_READY), "text/plain", write_body)
+            elif name in files:
+                path, content_type = files[name]
+                with path.open("rb") as handle:
+                    self._send(handle, path.stat().st_size, content_type, write_body)
+            else:
                 self.send_error(404)
-                return
-            data = path.read_bytes()
+
+        def _send(self, handle, size: int, content_type: str, write_body: bool) -> None:
             self.send_response(200)
-            self.send_header("Content-Type", "image/jpeg")
-            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(size))
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             if write_body:
-                self.wfile.write(data)
+                try:
+                    shutil.copyfileobj(handle, self.wfile, 1024 * 1024)
+                except ConnectionError:
+                    pass  # The other side stopped downloading.
 
         def log_message(self, fmt: str, *args) -> None:
             return
@@ -60,19 +81,33 @@ def make_cover_handler(path: Path):
     return Handler
 
 
-def start_cover_server(path: Path) -> ThreadingHTTPServer:
-    server = ThreadingHTTPServer(("127.0.0.1", 0), make_cover_handler(path))
-    thread = threading.Thread(target=server.serve_forever, name="reelpost-cover", daemon=True)
+def start_file_server(files: dict[str, tuple[Path, str]]) -> ThreadingHTTPServer:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), make_file_handler(files))
+    thread = threading.Thread(target=server.serve_forever, name="reelpost-files", daemon=True)
     thread.start()
     return server
 
 
 @contextmanager
-def public_cover(path: Path, *, hostname: str | None = None, token: str | None = None, timeout: float = 45):
-    """Yield a public URL for the cover: on hostname through your own tunnel, or on a random trycloudflare.com name."""
+def public_files(
+    *,
+    cover: Path | None = None,
+    video: Path | None = None,
+    hostname: str | None = None,
+    token: str | None = None,
+    timeout: float = 45,
+):
+    """Yield public URLs for the files: on hostname through your own tunnel, or on a random trycloudflare.com name."""
     if bool(hostname) != bool(token):
         raise ReelpostError("Set both REELPOST_TUNNEL_HOSTNAME and REELPOST_TUNNEL_TOKEN, or neither.")
-    server = start_cover_server(path)
+    files = {}
+    if cover is not None:
+        files["/cover.jpg"] = (cover, "image/jpeg")
+    # Random, because your own hostname is not: nobody can guess the address of a video that is not public yet.
+    video_name = f"/{secrets.token_hex(16)}{'' if video is None else video.suffix.lower()}"
+    if video is not None:
+        files[video_name] = (video, "video/quicktime" if video.suffix.lower() == ".mov" else "video/mp4")
+    server = start_file_server(files)
     process = None
     try:
         local = f"http://127.0.0.1:{server.server_address[1]}"
@@ -80,9 +115,16 @@ def public_cover(path: Path, *, hostname: str | None = None, token: str | None =
             process, base = start_named_tunnel(local, token), f"https://{hostname}"
         else:
             process, base = start_quick_tunnel(local, timeout=timeout)
-        url = base.rstrip("/") + "/cover.jpg"
-        wait_until_reachable(url, path.read_bytes(), process)
-        yield url
+        base = base.rstrip("/")
+        urls = PublicFiles(
+            cover_url=None if cover is None else base + "/cover.jpg",
+            video_url=None if video is None else base + video_name,
+        )
+        if cover is not None:
+            wait_until_reachable(urls.cover_url, cover.read_bytes(), process)
+        else:
+            wait_until_reachable(base + "/ready", _READY, process)
+        yield urls
     finally:
         if process is not None:
             stop_process(process)
@@ -94,7 +136,7 @@ def _find_cloudflared() -> str:
     binary = shutil.which("cloudflared")
     if not binary:
         raise ReelpostError(
-            "Instagram has to download the cover from a public URL, and cloudflared was not found. "
+            "Instagram has to download the file from a public URL, and cloudflared was not found. "
             "Install cloudflared, or pass --thumbnail-url with a public JPEG."
         )
     return binary
@@ -161,7 +203,7 @@ def read_tunnel_url(process: subprocess.Popen, timeout: float) -> str:
         return found
     tail = text[-1000:].strip() or "no output"
     raise ReelpostError(
-        "Could not open a temporary public URL for the Instagram cover. "
+        "Could not open a temporary public URL for Instagram. "
         "Pass --thumbnail-url with a JPEG Meta can download. "
         f"cloudflared said: {tail}"
     )
@@ -177,7 +219,7 @@ def wait_until_reachable(
     sleep=time.sleep,
     now=time.monotonic,
 ) -> None:
-    """Return once the cover downloads from its public URL. cloudflared prints that URL before it works."""
+    """Return once the file downloads from its public URL. cloudflared prints that URL before it works."""
     deadline = now() + timeout
     problem = "no answer"
     # A lookup made before the name exists is cached as missing for up to a minute, so do not ask at once.
@@ -196,7 +238,7 @@ def wait_until_reachable(
     else:
         problem = "cloudflared stopped"
     raise ReelpostError(
-        f"The temporary public URL for the Instagram cover does not work ({problem}). "
+        f"The temporary public URL for Instagram does not work ({problem}). "
         "Try again later, pass --thumbnail-url with a public JPEG, or publish without a thumbnail."
     )
 
