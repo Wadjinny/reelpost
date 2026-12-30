@@ -14,7 +14,7 @@ from PIL import Image
 
 from reelpost.constants import (
     FB_COVER_MAX_BYTES,
-    FB_MAX_SECONDS,
+    FB_DOCUMENTED_MAX_SECONDS,
     FB_MIN_LONG_SIDE,
     FB_MIN_SECONDS,
     FB_MIN_SHORT_SIDE,
@@ -131,11 +131,15 @@ def limits_for(info: VideoInfo, targets: list[str]) -> tuple[list[str], list[str
             warnings.append("Could not tell whether the moov atom is at the front of the file.")
     if "facebook" in targets:
         if info.duration_seconds is None:
-            warnings.append("Could not read the video duration. Facebook Reels must be 3 to 90 seconds.")
-        elif not _within(info.duration_seconds, FB_MIN_SECONDS, FB_MAX_SECONDS):
+            warnings.append("Could not read the video duration. Facebook Reels must be 3 seconds or longer.")
+        elif info.duration_seconds < FB_MIN_SECONDS - 0.05:
             errors.append(
-                "Facebook Reels must be between 3 and 90 seconds "
-                f"(this video is {format_seconds(info.duration_seconds)})."
+                f"Facebook Reels must be 3 seconds or longer (this video is {format_seconds(info.duration_seconds)})."
+            )
+        elif info.duration_seconds > FB_DOCUMENTED_MAX_SECONDS + 0.05:
+            warnings.append(
+                f"Meta's guide limits Facebook Reels to 90 seconds (this video is {format_seconds(info.duration_seconds)}). "
+                "Longer ones have been accepted. If Facebook refuses it, the other platforms still go ahead."
             )
         if info.width and info.height:
             short = min(info.width, info.height)
