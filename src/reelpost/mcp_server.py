@@ -11,8 +11,12 @@ import json
 import os
 import re
 import signal
+import shutil
 import subprocess
 import sys
+import time
+import uuid
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import Context, MCPServer
@@ -20,19 +24,28 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
+from reelpost.config import config_dir
+
 INSTRUCTIONS = """Publishes one local video as an Instagram Reel, a Facebook Page Reel, a YouTube Short and a TikTok.
 
 Start with auth_status. Before publishing, call publish with dry_run=true, show the user the plan, and
 set yes=true only after they approve that plan. Posts are public by default. If publish fails for one
 platform, the others may already be live: retry only the failed one with `to`.
+If publish answers with running=true, it is still working: call publish_status with that job until it is
+finished. Never call publish again for it, or the post is duplicated.
 TikTok is only included when `to` names it. reelpost fills in the form in a Chrome window:
 tell the user before calling publish that they have 30 minutes to check it and click Post there.
 With tiktok_private_first it posts by itself, visible only to the user, who makes it public in the phone app.
-File paths are on the machine that runs this server. Use absolute paths.
+File paths are on the machine that runs this server. Use absolute paths. When the server is shared, it can
+also take the path that the Google Drive tool get_drive_file_download_url returns.
 App secrets are read from the server's environment or its .env file. Never ask the user for one in chat.
 """
 
 server = MCPServer("reelpost", instructions=INSTRUCTIONS)
+
+# Some clients give up on a call after 5 minutes, and a publish can take longer.
+WAIT_SECONDS = 240
+KEEP_JOBS_SECONDS = 7 * 24 * 60 * 60
 
 _PROGRESS = re.compile(r" upload \d+%$")
 
@@ -40,7 +53,7 @@ Page = Annotated[str | None, Field(description="Page id or exact Page name, when
 LoginTimeout = Annotated[float, Field(description="Seconds to wait for the browser login", gt=0)]
 Yes = Annotated[bool, Field(description="Set to true only after the user approved this exact change. Without it the command refuses.")]
 
-Video = Annotated[str, Field(description="Absolute path of a local .mp4 or .mov file")]
+Video = Annotated[str, Field(description="Absolute path of an .mp4 or .mov file on the server's machine")]
 Description = Annotated[str | None, Field(description="Caption for Instagram, Facebook and TikTok, and the YouTube description")]
 DescriptionFile = Annotated[str | None, Field(description="Text file to read the description from, instead of description")]
 Tags = Annotated[list[str] | None, Field(description="Hashtags, with or without #")]
@@ -184,7 +197,7 @@ async def publish(
     yes: Yes = False,
     timeout: Annotated[float, Field(description="Seconds to wait for each processing step", gt=0)] = 600,
 ) -> dict[str, Any]:
-    """Upload the Reel to the user's public accounts. Can take several minutes.
+    """Upload the Reel to the user's public accounts. After 4 minutes it answers running=true: see publish_status.
 
     An error can mean that only some platforms failed. Read the results before retrying, or a post is duplicated.
     """
@@ -210,7 +223,19 @@ async def publish(
         yes=yes,
         timeout=timeout,
     )
-    return await _run(ctx, ["publish", "--json", *options, "--", video])
+    argv = ["publish", "--json", *options, "--", video]
+    return await (_run(ctx, argv) if dry_run else _publish(ctx, argv))
+
+
+@server.tool(annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False))
+async def publish_status(
+    ctx: Context, job: Annotated[str, Field(description="The job that publish returned", pattern=r"^[0-9a-f]{32}$")]
+) -> dict[str, Any]:
+    """Wait up to 4 minutes for a publish that was still running, and return its results."""
+    folder = _jobs() / job
+    if not folder.is_dir():
+        raise ToolError("There is no publish with this job. Jobs are forgotten after a week.")
+    return await _follow_job(ctx, folder)
 
 
 @server.tool(annotations=ToolAnnotations(destructive_hint=True, idempotent_hint=True, open_world_hint=True))
@@ -269,6 +294,71 @@ async def _run(ctx: Context, argv: list[str]) -> dict[str, Any]:
     except ValueError:
         result = text
     return {"result": result, "log": log}
+
+
+def _jobs() -> Path:
+    return config_dir() / "jobs"
+
+
+async def _publish(ctx: Context, argv: list[str]) -> dict[str, Any]:
+    """Run publish with its output in files, so it can outlast both this call and this server."""
+    root = _jobs()
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    for old in root.iterdir():
+        if time.time() - old.stat().st_mtime > KEEP_JOBS_SECONDS:
+            shutil.rmtree(old, ignore_errors=True)
+    folder = root / uuid.uuid4().hex
+    folder.mkdir(mode=0o700)
+    with (folder / "result").open("wb") as result, (folder / "log").open("wb") as log:
+        process = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-m",
+            "reelpost",
+            *argv,
+            stdin=subprocess.PIPE,  # Not DEVNULL, see _run.
+            stdout=result,
+            stderr=log,
+            env={**os.environ, "PYTHONUTF8": "1", "PYTHONUNBUFFERED": "1"},
+            start_new_session=True,
+        )
+    process.stdin.close()
+    try:
+        return await _follow_job(ctx, folder, process)
+    except asyncio.CancelledError:
+        if process.returncode is None:
+            _stop(process)
+        raise
+
+
+async def _follow_job(ctx: Context, folder: Path, process=None) -> dict[str, Any]:
+    deadline = time.monotonic() + WAIT_SECONDS
+    reported = 0
+    while True:
+        ended = process is not None and process.returncode is not None
+        text = (folder / "result").read_text(encoding="utf-8", errors="replace").strip()
+        lines = [line.strip() for line in (folder / "log").read_text(encoding="utf-8", errors="replace").splitlines()]
+        lines = [line for line in lines if line]
+        for reported, line in enumerate(lines[reported:], reported + 1):
+            await ctx.report_progress(reported, message=line)
+        log = [line for line in lines if not _PROGRESS.search(line)]
+        try:
+            result = json.loads(text)
+        except ValueError:
+            result = None
+        # Without the process, its last output tells: the results as JSON, or the reason it stopped.
+        if process is None:
+            stopped = any(line == "cancelled" or line.startswith(("error: ", "Traceback ")) for line in log)
+            ended = result is not None or stopped
+            failed = result is None or any("error" in item for item in result.values())
+        else:
+            failed = result is None or process.returncode != 0
+        if ended and failed:
+            raise ToolError("\n".join(part for part in (text, *log) if part) or "reelpost stopped without a result")
+        if ended:
+            return {"result": result, "log": log}
+        if time.monotonic() >= deadline:
+            return {"running": True, "job": folder.name, "log": log}
+        await asyncio.sleep(0.3)
 
 
 async def _follow(ctx: Context, stream: asyncio.StreamReader) -> list[str]:
