@@ -14,6 +14,7 @@ uv run python -m unittest tests.test_caption                   # one file
 uv run python -m unittest discover -s tests -k youtube         # tests whose name matches
 uv run reelpost check clip.mp4 --thumbnail cover.jpg           # local checks only
 uv run reelpost publish clip.mp4 --dry-run                     # prints the plan, uploads nothing
+uv run reelpost-mcp                                            # MCP server on stdio
 ```
 
 - There is no linter or type checker.
@@ -33,6 +34,9 @@ upload and uses a plain `requests` session. Limits for all three are in `constan
 closes it, with `os.killpg` on POSIX and `terminate()` on Windows, where `killpg` does not exist. It runs after the Instagram upload and before YouTube, so
 an uncaught error there skips YouTube.
 
+**MCP server.** `mcp_server.py` has one tool per command and runs `python -m reelpost` in a child process, because commands print to stdout, which
+carries the protocol. Its stdin must stay a closed pipe: on Windows `isatty()` is true for `DEVNULL`, which skips the refusal to publish without `--yes`.
+
 **Settings.** `config.py` reads `~/.config/reelpost/config.json` (or `REELPOST_CONFIG_DIR`), then environment variables override it. The app
 secret and the Google client secret are never saved. `GraphClient._redact` keeps the token out of Meta error messages.
 
@@ -40,6 +44,7 @@ secret and the Google client secret are never saved. `GraphClient._redact` keeps
 - A new setting: the `Settings` class, `_FILE_KEYS`, `load_settings()`, `_apply_env()`, and `cmd_login`, which rebuilds `Settings` field by field and
   silently drops any field it doesn't list.
 - A new publish option: `_add_media_arguments`, `Job`, `assemble()`, `_upload()`, and the two plan outputs `_plan_payload` and `_print_plan`.
+- A new command or option also goes in `mcp_server.py`. `test_mcp_server.py` fails when a tool and its command differ.
 
 Tests replace the HTTP session with `ScriptedSession` in `tests/fakes.py`, which fails on any request that was not scripted. Tests that touch
 settings must point `REELPOST_CONFIG_DIR` at a temporary folder, as the existing ones do.

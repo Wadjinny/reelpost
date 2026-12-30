@@ -189,6 +189,26 @@ ffmpeg -i input.mp4 -c copy -movflags +faststart output.mp4
 
 Instagram allows 50 API posts per account per rolling 24 hours. Facebook allows 30. reelpost reads the Instagram quota before uploading and stops if it is used up.
 
+## MCP server
+
+`reelpost-mcp` lets an AI client use reelpost over stdio. Every command is a tool: `auth_status`, `auth_login`, `auth_youtube`, `auth_logout`, `accounts`, `check`, `publish`, and `thumbnail`.
+
+```json
+{
+  "mcpServers": {
+    "reelpost": {
+      "command": "uv",
+      "args": ["run", "--directory", "/path/to/reelpost", "reelpost-mcp"]
+    }
+  }
+}
+```
+
+- Run it on the machine that has the videos and a browser. The login tools open that browser.
+- It uses the same saved login as the command line, and loads `.env` from the `--directory` folder.
+- `publish` and `thumbnail` refuse to change anything unless `yes` is true. The client is told to show you a `dry_run` plan first, but nothing forces it to, so keep your client's approval prompt on for these two.
+- App ids, secrets, and the Graph version are not tool options. Set them in the environment. `--paste` is only on the command line.
+
 ## Tests
 
 ```bash
