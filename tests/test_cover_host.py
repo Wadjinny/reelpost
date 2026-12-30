@@ -5,7 +5,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from reelpost.cover_host import public_cover, stop_process
+import requests
+
+from reelpost.cover_host import public_cover, stop_process, wait_until_reachable
+from reelpost.errors import ReelpostError
 
 
 class StopTunnelTests(unittest.TestCase):
@@ -35,14 +38,68 @@ class StopTunnelTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             cover = Path(tmp) / "cover.jpg"
             cover.write_bytes(b"jpeg")
-            with mock.patch(
-                "reelpost.cover_host.start_quick_tunnel",
-                return_value=(process, "https://demo.trycloudflare.com"),
+            with (
+                mock.patch(
+                    "reelpost.cover_host.start_quick_tunnel",
+                    return_value=(process, "https://demo.trycloudflare.com"),
+                ),
+                mock.patch("reelpost.cover_host.wait_until_reachable") as check,
             ):
                 with public_cover(cover) as url:
                     self.assertEqual(url, "https://demo.trycloudflare.com/cover.jpg")
                     self.assertIsNone(process.poll())
+                    check.assert_called_once_with(url, b"jpeg", process)
         self.assertIsNotNone(process.poll())
+
+    def test_public_cover_closes_the_tunnel_when_the_url_does_not_work(self):
+        process = self._start_process()
+        with tempfile.TemporaryDirectory() as tmp:
+            cover = Path(tmp) / "cover.jpg"
+            cover.write_bytes(b"jpeg")
+            with (
+                mock.patch("reelpost.cover_host.start_quick_tunnel", return_value=(process, "https://demo.invalid")),
+                mock.patch("reelpost.cover_host.wait_until_reachable", side_effect=ReelpostError("no")),
+                self.assertRaises(ReelpostError),
+            ):
+                with public_cover(cover):
+                    self.fail("the cover must not be used")
+        self.assertIsNotNone(process.poll())
+
+
+class ReachableTests(unittest.TestCase):
+    def check(self, answers, *, exit_code=None):
+        clock = [0.0]
+        calls = []
+
+        def get(url, timeout):
+            calls.append(clock[0])
+            answer = answers[min(len(calls), len(answers)) - 1]
+            if isinstance(answer, Exception):
+                raise answer
+            return mock.Mock(status_code=answer[0], content=answer[1])
+
+        def sleep(seconds):
+            clock[0] += seconds
+
+        process = mock.Mock(poll=lambda: exit_code)
+        wait_until_reachable("https://demo.invalid/cover.jpg", b"jpeg", process, get=get, sleep=sleep, now=lambda: clock[0])
+        return calls
+
+    def test_retries_until_the_cover_downloads(self):
+        calls = self.check([requests.ConnectionError(), (530, b"error"), (200, b"jpeg")])
+        self.assertEqual(calls, [5, 8, 11])
+
+    def test_rejects_another_page_served_with_status_200(self):
+        with self.assertRaisesRegex(ReelpostError, "HTTP 200"):
+            self.check([(200, b"<html>")])
+
+    def test_gives_up_when_the_name_never_exists(self):
+        with self.assertRaisesRegex(ReelpostError, "ConnectionError.*--thumbnail-url"):
+            self.check([requests.ConnectionError()])
+
+    def test_stops_at_once_when_cloudflared_exits(self):
+        with self.assertRaisesRegex(ReelpostError, "cloudflared stopped"):
+            self.check([], exit_code=1)
 
 
 if __name__ == "__main__":

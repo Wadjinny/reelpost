@@ -21,6 +21,8 @@ from pathlib import Path
 from queue import Empty, Queue
 from urllib.parse import urlparse
 
+import requests
+
 from reelpost.errors import ReelpostError
 
 _TUNNEL_URL = re.compile(r"https://[A-Za-z0-9-]+\.trycloudflare\.com")
@@ -72,7 +74,9 @@ def public_cover(path: Path, *, timeout: float = 45):
     try:
         local = f"http://127.0.0.1:{server.server_address[1]}"
         process, base = start_quick_tunnel(local, timeout=timeout)
-        yield base.rstrip("/") + "/cover.jpg"
+        url = base.rstrip("/") + "/cover.jpg"
+        wait_until_reachable(url, path.read_bytes(), process)
+        yield url
     finally:
         if process is not None:
             stop_process(process)
@@ -138,6 +142,40 @@ def read_tunnel_url(process: subprocess.Popen, timeout: float) -> str:
         "Could not open a temporary public URL for the Instagram cover. "
         "Pass --thumbnail-url with a JPEG Meta can download. "
         f"cloudflared said: {tail}"
+    )
+
+
+def wait_until_reachable(
+    url: str,
+    expected: bytes,
+    process: subprocess.Popen,
+    *,
+    timeout: float = 90,
+    get=requests.get,
+    sleep=time.sleep,
+    now=time.monotonic,
+) -> None:
+    """Return once the cover downloads from its public URL. cloudflared prints that URL before it works."""
+    deadline = now() + timeout
+    problem = "no answer"
+    # A lookup made before the name exists is cached as missing for up to a minute, so do not ask at once.
+    sleep(5)
+    while process.poll() is None:
+        try:
+            response = get(url, timeout=10)
+            if response.status_code == 200 and response.content == expected:
+                return
+            problem = f"HTTP {response.status_code}"
+        except requests.RequestException as exc:
+            problem = type(exc).__name__
+        if now() >= deadline:
+            break
+        sleep(3)
+    else:
+        problem = "cloudflared stopped"
+    raise ReelpostError(
+        f"The temporary public URL for the Instagram cover does not work ({problem}). "
+        "Try again later, pass --thumbnail-url with a public JPEG, or publish without a thumbnail."
     )
 
 

@@ -7,7 +7,7 @@ import json
 import os
 import re
 import sys
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -497,11 +497,25 @@ def cmd_publish(args: argparse.Namespace) -> int:
         if not args.yes:
             _print_plan(job, settings, dry_run=False, page=page, file=sys.stderr)
             _confirm()
-        results = _upload(job, page, client, youtube_token=youtube_token, session=session, timeout=args.timeout)
-        if args.json:
-            _emit(results)
-        else:
-            _print_results(results)
+        with ExitStack() as stack:
+            # Opened before the first upload, so a cover Instagram cannot download stops every platform.
+            try:
+                cover_url = stack.enter_context(_cover_context(job))
+            except ReelpostError as exc:
+                raise ReelpostError(f"Nothing was published.\n{exc}") from exc
+            results = _upload(
+                job,
+                page,
+                client,
+                cover_url=cover_url,
+                youtube_token=youtube_token,
+                session=session,
+                timeout=args.timeout,
+            )
+            if args.json:
+                _emit(results)
+            else:
+                _print_results(results)
         return 1 if any("error" in item for item in results.values()) else 0
     finally:
         job.close()
@@ -694,6 +708,7 @@ def _upload(
     page: dict | None,
     client: GraphClient | None,
     *,
+    cover_url: str | None,
     youtube_token: str | None,
     session,
     timeout: float,
@@ -724,24 +739,23 @@ def _upload(
         try:
             if page is None or client is None:
                 raise ReelpostError("Missing Facebook Page.")
-            with _cover_context(job) as cover_url:
-                if cover_url:
-                    _log(f"instagram cover: {cover_url}")
-                results["instagram"] = publish_instagram(
-                    client,
-                    page["ig_user_id"],
-                    job.video_path,
-                    job.caption,
-                    cover_url=cover_url,
-                    thumb_offset_ms=job.thumb_offset_ms,
-                    share_to_feed=job.share_to_feed,
-                    collaborators=job.collaborators or None,
-                    location_id=job.place_id,
-                    ai_generated=job.ai_generated,
-                    timeout=timeout,
-                    log=_log,
-                    on_bytes=_Bytes("instagram upload"),
-                )
+            if cover_url:
+                _log(f"instagram cover: {cover_url}")
+            results["instagram"] = publish_instagram(
+                client,
+                page["ig_user_id"],
+                job.video_path,
+                job.caption,
+                cover_url=cover_url,
+                thumb_offset_ms=job.thumb_offset_ms,
+                share_to_feed=job.share_to_feed,
+                collaborators=job.collaborators or None,
+                location_id=job.place_id,
+                ai_generated=job.ai_generated,
+                timeout=timeout,
+                log=_log,
+                on_bytes=_Bytes("instagram upload"),
+            )
         except ReelpostError as exc:
             results["instagram"] = {"error": str(exc)}
             _log(f"instagram failed: {exc}")
@@ -773,7 +787,7 @@ def _cover_context(job: Job):
     if job.tunnel:
         if job.cover is None:
             raise ReelpostError("Missing thumbnail file for Instagram.")
-        _log("The Instagram cover will be available at a temporary public URL until processing finishes.")
+        _log("Opening a temporary public URL for the Instagram cover and checking it. This can take 2 minutes.")
         return public_cover(job.cover.path)
     return nullcontext(job.thumbnail_url)
 

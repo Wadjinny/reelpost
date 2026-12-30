@@ -14,6 +14,7 @@ from mp4util import write_movie
 from reelpost.cli import main
 from reelpost.config import save_settings
 from reelpost.config import Settings
+from reelpost.errors import ReelpostError
 
 
 TOKEN_ENV = (
@@ -197,6 +198,24 @@ class CliTests(unittest.TestCase):
         self.assertEqual(payload["facebook"]["video_id"], "99")
         self.assertEqual(payload["instagram"]["media_id"], "55")
         self.assertEqual(payload["youtube"]["video_id"], "abcdefghijk")
+
+    def test_cover_url_that_does_not_work_publishes_nothing(self):
+        save_settings(Settings(page_id="10", page_name="Brand", page_access_token="page-token", ig_user_id="20"))
+        stderr = io.StringIO()
+        with (
+            mock.patch("reelpost.cli.publish_facebook") as facebook,
+            mock.patch("reelpost.cli.publish_instagram") as instagram,
+            mock.patch("reelpost.cli.publish_youtube") as youtube,
+            mock.patch("reelpost.cli.ensure_youtube_token", return_value="yt-token"),
+            mock.patch("reelpost.cli.public_cover", side_effect=ReelpostError("cover URL does not work")),
+            mock.patch("reelpost.cli.read_quota", return_value=(1, 50)),
+            contextlib.redirect_stderr(stderr),
+        ):
+            code = main(["publish", str(self.video), "--description", "Hi", "--thumbnail", str(self.cover), "--yes"])
+        self.assertEqual(code, 1)
+        self.assertIn("Nothing was published.\ncover URL does not work", stderr.getvalue())
+        for upload in (facebook, instagram, youtube):
+            upload.assert_not_called()
 
     def test_status_does_not_print_the_token(self):
         save_settings(Settings(page_id="10", page_name="Brand", page_access_token="SECRET-TOKEN-VALUE"))

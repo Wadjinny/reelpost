@@ -30,9 +30,9 @@ catches only `ReelpostError`, so one platform's failure leaves the others runnin
 **Platforms.** `facebook.py` and `instagram.py` share `GraphClient` and `upload_with_resume` in `graph.py`. `youtube.py` has its own resumable
 upload and uses a plain `requests` session. Limits for all three are in `constants.py` and are applied by `media.py`.
 
-**Instagram cover.** Meta downloads the cover itself, so `cover_host.py` serves a local image through a temporary public `cloudflared` tunnel. `stop_process()`
-closes it, with `os.killpg` on POSIX and `terminate()` on Windows, where `killpg` does not exist. It runs after the Instagram upload and before YouTube, so
-an uncaught error there skips YouTube.
+**Instagram cover.** Meta downloads the cover itself, so `cover_host.py` serves a local image through a temporary public `cloudflared` tunnel. `cmd_publish`
+opens it before the first upload and closes it after the results are printed. `wait_until_reachable()` downloads the cover first, so a URL that does not work
+stops every platform. `stop_process()` uses `os.killpg` on POSIX and `terminate()` on Windows, where `killpg` does not exist.
 
 **MCP server.** `mcp_server.py` has one tool per command and runs `python -m reelpost` in a child process, because commands print to stdout, which
 carries the protocol. Its stdin must stay a closed pipe: on Windows `isatty()` is true for `DEVNULL`, which skips the refusal to publish without `--yes`.
