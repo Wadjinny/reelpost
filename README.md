@@ -138,7 +138,7 @@ reelpost check clip.mp4 --thumbnail cover.jpg --tags berlin
 ### Thumbnail
 
 - Facebook and YouTube receive the image file as the cover.
-- Instagram cannot take a local file. Meta downloads `cover_url` itself. A local `--thumbnail` is served through a short-lived `cloudflared` tunnel (`https://*.trycloudflare.com`) until processing finishes. The video does not go through that tunnel. The cover image is briefly public at a random URL.
+- Instagram cannot take a local file. Meta downloads `cover_url` itself. A local `--thumbnail` is served through a short-lived `cloudflared` tunnel (`https://*.trycloudflare.com`) until processing finishes. The video does not go through that tunnel. The cover image is briefly public at a random URL. reelpost downloads the cover from that URL before the first upload, and publishes nothing on any platform if it does not work.
 - `--thumbnail-url https://...` skips the tunnel when the URL is already a public JPEG. It must be `https`. YouTube still downloads that image and uploads it.
 - `--thumb-offset-ms 1500` picks an Instagram frame when you have no image. Facebook and YouTube still need `--thumbnail` if you want a custom cover.
 
