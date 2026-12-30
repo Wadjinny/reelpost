@@ -147,6 +147,15 @@ class FormTests(TikTokCase):
             self.assertEqual(page.evaluate("window.posts"), 1)
         self.assertEqual(result["visibility"], "only-you")
 
+    def test_declines_a_cookie_banner_that_covers_the_form(self):
+        banner = """<div id=banner style="position:fixed;inset:0;background:teal">Allow cookies?
+          <button onclick="window.cookies = 'declined'; this.parentNode.remove()">Decline optional cookies</button>
+          <button onclick="window.cookies = 'allowed'; this.parentNode.remove()">Allow all</button></div>"""
+        with self.form(FORM.replace("<script>", banner + "<script>")) as page:
+            result = tiktok.publish_tiktok(page, self.video, CAPTION, private_first=True, review_timeout=10)
+            self.assertEqual(page.evaluate("window.cookies"), "declined")
+        self.assertEqual(result["visibility"], "only-you")
+
     def test_private_first_answers_a_late_question(self):
         done = "window.posts = (window.posts || 0) + 1; history.pushState({}, '', '/tiktokstudio/content'); showPosts()"
         body = FORM.replace(done, "setTimeout(() => document.querySelector('#ask').hidden = false, 1500)")

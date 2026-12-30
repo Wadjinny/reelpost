@@ -125,6 +125,7 @@ reelpost publish clip.mp4 --to all,tiktok --description "Morning on the canal" -
 - `--tiktok-visibility` is `everyone` (the default), `friends`, or `only-you`.
 - `--tiktok-private-first` lets you finish on your phone. reelpost clicks Post itself, visible only to you. Then open the post under the lock icon on your profile in the TikTok app, and set its privacy to Everyone. The computer still has to be on for the upload. The click is blocked unless the page says "Only you".
 - If the caption or the visibility on the page is not what you asked for, reelpost stops and saves `tiktok-error.png` in `~/.config/reelpost`. This usually means that TikTok changed its page.
+- reelpost answers TikTok's cookie banner with "Decline optional cookies", because the banner covers the form.
 - TikTok crops the cover to 3:4 in the profile grid, so keep text near the middle.
 - The login is a separate Chrome profile in `~/.config/reelpost/tiktok-chrome`. Your own Chrome is not used. Anyone who can read that folder can use the TikTok account.
 - The window does not hide that it is automated. If TikTok shows a check, solve it yourself in the window.
@@ -156,11 +157,13 @@ reelpost check clip.mp4 --thumbnail cover.jpg --tags berlin
 ### Thumbnail
 
 - Facebook and YouTube receive the image file as the cover.
-- Instagram cannot take a local file. Meta downloads `cover_url` itself. A local `--thumbnail` is served through a short-lived `cloudflared` tunnel (`https://*.trycloudflare.com`) until processing finishes. The video does not go through that tunnel. The cover image is briefly public at a random URL. reelpost downloads the cover from that URL before the first upload, and publishes nothing on any platform if it does not work.
+- Instagram cannot take a local file. Meta downloads `cover_url` itself. A local `--thumbnail` is served through a short-lived `cloudflared` tunnel (`https://*.trycloudflare.com`) until processing finishes. The cover image is briefly public. reelpost downloads the cover from that URL before the first upload, and publishes nothing on any platform if it does not work.
 - `--thumbnail-url https://...` skips the tunnel when the URL is already a public JPEG. It must be `https`. YouTube still downloads that image and uploads it.
 - `--thumb-offset-ms 1500` picks an Instagram frame when you have no image. Facebook and YouTube still need `--thumbnail` if you want a custom cover.
 
-`cloudflared` is required only for a local Instagram cover. It is already installed on this machine.
+Meta's upload server rejects some valid videos with "Request processing failed". reelpost then lets Instagram download the original file through the same kind of tunnel, at a random address, until it has been processed. This can take 5 minutes.
+
+`cloudflared` is required only for a local Instagram cover and for that second attempt. It is already installed on this machine.
 
 JPEG, PNG, and WebP are accepted. PNG and WebP are converted to JPEG. The file is kept small enough for every selected platform: 8 MB for Instagram, 10 MB for Facebook, and 2 MB for YouTube. With all three selected, that means 2 MB. A 9:16 image avoids cropping.
 

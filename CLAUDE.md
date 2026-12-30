@@ -34,7 +34,9 @@ upload and uses a plain `requests` session. Limits for all three are in `constan
 **Instagram cover.** Meta downloads the cover itself, so `cover_host.py` serves a local image through a public `cloudflared` tunnel: your own when
 `REELPOST_TUNNEL_HOSTNAME` and `REELPOST_TUNNEL_TOKEN` are set, a random `trycloudflare.com` address otherwise. `cmd_publish`
 opens it before the first upload and closes it after the results are printed. `wait_until_reachable()` downloads the cover first, so a URL that does not work
-stops every platform. `stop_process()` uses `os.killpg` on POSIX and `terminate()` on Windows, where `killpg` does not exist.
+stops every platform. The same server also offers the video, because Meta's upload server rejects some valid files with "Request processing failed" that Instagram
+accepts when it downloads them. `publish_instagram()` tries that once, through `share_video`. Two tunnels on your own host name would split the requests, so
+`_video_context()` reuses the open one. `stop_process()` uses `os.killpg` on POSIX and `terminate()` on Windows, where `killpg` does not exist.
 
 **TikTok.** `tiktok.py` drives TikTok Studio in a visible Chrome with Playwright, in its own profile. The user clicks Post, and
 `_wait_for_post()` watches for it. reelpost may only click it for `--tiktok-private-first`, where a listener in the page blocks the click unless the

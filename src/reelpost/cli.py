@@ -7,7 +7,7 @@ import json
 import os
 import re
 import sys
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -45,7 +45,7 @@ from reelpost.constants import (
     YT_REDIRECT_PORT,
     YT_REDIRECT_URI,
 )
-from reelpost.cover_host import public_cover
+from reelpost.cover_host import PublicFiles, public_files
 from reelpost.errors import ReelpostError
 from reelpost.facebook import publish_facebook, upload_thumbnail
 from reelpost.fetch import local_file
@@ -538,7 +538,7 @@ def cmd_publish(args: argparse.Namespace) -> int:
         with ExitStack() as stack:
             # Opened before the first upload, so a cover Instagram cannot download stops every platform.
             try:
-                cover_url = stack.enter_context(_cover_context(job))
+                shared = stack.enter_context(_public_context(job))
                 tiktok_page = None
                 if "tiktok" in job.targets:
                     _log("Opening TikTok in Chrome.")
@@ -550,7 +550,7 @@ def cmd_publish(args: argparse.Namespace) -> int:
                 job,
                 page,
                 client,
-                cover_url=cover_url,
+                shared=shared,
                 youtube_token=youtube_token,
                 tiktok_page=tiktok_page,
                 session=session,
@@ -762,7 +762,7 @@ def _upload(
     page: dict | None,
     client: GraphClient | None,
     *,
-    cover_url: str | None,
+    shared: PublicFiles,
     youtube_token: str | None,
     tiktok_page,
     session,
@@ -794,19 +794,20 @@ def _upload(
         try:
             if page is None or client is None:
                 raise ReelpostError("Missing Facebook Page.")
-            if cover_url:
-                _log(f"instagram cover: {cover_url}")
+            if shared.cover_url:
+                _log(f"instagram cover: {shared.cover_url}")
             results["instagram"] = publish_instagram(
                 client,
                 page["ig_user_id"],
                 job.video_path,
                 job.caption,
-                cover_url=cover_url,
+                cover_url=shared.cover_url,
                 thumb_offset_ms=job.thumb_offset_ms,
                 share_to_feed=job.share_to_feed,
                 collaborators=job.collaborators or None,
                 location_id=job.place_id,
                 ai_generated=job.ai_generated,
+                share_video=lambda: _video_context(job, shared),
                 timeout=timeout,
                 log=_log,
                 on_bytes=_Bytes("instagram upload"),
@@ -855,17 +856,27 @@ def _upload(
     return results
 
 
-def _cover_context(job: Job):
+def _public_context(job: Job):
     if job.tunnel:
         if job.cover is None:
             raise ReelpostError("Missing thumbnail file for Instagram.")
         _log("Opening a temporary public URL for the Instagram cover and checking it. This can take 2 minutes.")
-        return public_cover(
-            job.cover.path,
-            hostname=_env("REELPOST_TUNNEL_HOSTNAME"),
-            token=_env("REELPOST_TUNNEL_TOKEN"),
-        )
-    return nullcontext(job.thumbnail_url)
+        return public_files(cover=job.cover.path, video=job.video_path, **_own_tunnel())
+    return nullcontext(PublicFiles(cover_url=job.thumbnail_url))
+
+
+@contextmanager
+def _video_context(job: Job, shared: PublicFiles):
+    """Yield a public URL for the video, from the tunnel that is already open for the cover if there is one."""
+    if shared.video_url:
+        yield shared.video_url
+        return
+    with public_files(video=job.video_path, **_own_tunnel()) as opened:
+        yield opened.video_url
+
+
+def _own_tunnel() -> dict:
+    return {"hostname": _env("REELPOST_TUNNEL_HOSTNAME"), "token": _env("REELPOST_TUNNEL_TOKEN")}
 
 
 def _cover(args, targets: list[str], *, online: bool):

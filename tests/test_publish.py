@@ -1,3 +1,4 @@
+import contextlib
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -6,6 +7,7 @@ from pathlib import Path
 import requests
 
 from fakes import ScriptedSession
+from reelpost.errors import ReelpostError
 from reelpost.facebook import publish_facebook
 from reelpost.graph import GraphClient
 from reelpost.instagram import publish_instagram
@@ -81,6 +83,60 @@ class InstagramTests(unittest.TestCase):
         uploads = [call for call in session.calls if call["method"] == "POST" and "rupload" in call["url"]]
         self.assertEqual(uploads[1]["headers"]["offset"], "4")
         self.assertEqual(uploads[1]["data"], b"456789")
+
+
+    def _publish_rejected(self, session, client, **kwargs):
+        clock = Clock()
+        with tempfile.TemporaryDirectory() as tmp:
+            video = Path(tmp) / "clip.mp4"
+            video.write_bytes(b"0123456789")
+            return publish_instagram(client, "ig-1", video, "Hi", cover_url="https://x.example/cover.jpg",
+                                     sleep=clock.sleep, now=clock.now, timeout=30, **kwargs)
+
+    def _push_rejection(self, session):
+        session.push({"id": "container-1", "uri": "https://rupload.facebook.com/ig-api-upload/v26.0/container-1"})
+        session.push(
+            {"debug_info": {"retriable": False, "type": "ProcessingFailedError", "message": "Request processing failed"}},
+            status=400,
+        )
+
+    def test_lets_instagram_download_a_video_its_upload_server_rejects(self):
+        client, session = _client()
+        self._push_rejection(session)
+        session.push({"id": "container-2"})
+        session.push({"status_code": "FINISHED"})
+        session.push({"id": "media-1"})
+        session.push({"status_code": "PUBLISHED"})
+        session.push({})
+        events = []
+
+        @contextlib.contextmanager
+        def share():
+            events.append("open")
+            yield "https://x.example/abc.mp4"
+            events.append("closed")
+
+        result = self._publish_rejected(session, client, share_video=share)
+        self.assertEqual(result["container_id"], "container-2")
+        self.assertEqual(events, ["open", "closed"])
+        second = session.calls[2]["data"]
+        self.assertEqual(second["video_url"], "https://x.example/abc.mp4")
+        self.assertEqual((second["caption"], second["cover_url"]), ("Hi", "https://x.example/cover.jpg"))
+        self.assertNotIn("upload_type", second)
+        for call in session.calls[3:]:
+            # Instagram answers with an error when asked for it here.
+            self.assertNotIn("video_status", str(call["params"]))
+        published = [call for call in session.calls if call["url"].endswith("/media_publish")]
+        self.assertEqual([call["data"]["creation_id"] for call in published], ["container-2"])
+
+    def test_a_failed_download_reports_both_problems_and_publishes_nothing(self):
+        client, session = _client()
+        self._push_rejection(session)
+        session.push({"id": "container-2"})
+        session.push({"status_code": "ERROR", "status": "Error: bad video"})
+        with self.assertRaisesRegex(ReelpostError, "Request processing failed.*bad video"):
+            self._publish_rejected(session, client, share_video=lambda: contextlib.nullcontext("https://x.example/a.mp4"))
+        self.assertFalse(any(call["url"].endswith("/media_publish") for call in session.calls))
 
 
 class FacebookTests(unittest.TestCase):
