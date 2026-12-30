@@ -17,6 +17,9 @@ DEFAULT_SCOPES = (
     "instagram_basic",
     "instagram_content_publish",
     "business_management",
+    # Only read: for tools that show statistics with this login.
+    "instagram_manage_insights",
+    "read_insights",
 )
 
 IG_MAX_BYTES = 300 * 1024 * 1024
@@ -41,7 +44,9 @@ YT_REDIRECT_PORT = 53683
 YT_REDIRECT_URI = f"http://localhost:{YT_REDIRECT_PORT}/callback"
 YT_UPLOAD_SCOPE = "https://www.googleapis.com/auth/youtube.upload"
 YT_READONLY_SCOPE = "https://www.googleapis.com/auth/youtube.readonly"
-YT_SCOPES = (YT_UPLOAD_SCOPE, YT_READONLY_SCOPE)
+# Only reads: for tools that show statistics with this login.
+YT_ANALYTICS_SCOPE = "https://www.googleapis.com/auth/yt-analytics.readonly"
+YT_SCOPES = (YT_UPLOAD_SCOPE, YT_READONLY_SCOPE, YT_ANALYTICS_SCOPE)
 YT_MIN_SECONDS = 1
 YT_MAX_SECONDS = 3 * 60
 YT_TITLE_LIMIT = 100
