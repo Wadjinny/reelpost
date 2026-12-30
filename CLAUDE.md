@@ -30,7 +30,8 @@ catches only `ReelpostError`, so one platform's failure leaves the others runnin
 upload and uses a plain `requests` session. Limits for all three are in `constants.py` and are applied by `media.py`.
 
 **Instagram cover.** Meta downloads the cover itself, so `cover_host.py` serves a local image through a temporary public `cloudflared` tunnel. `stop_process()`
-there uses `os.killpg`, which does not exist on Windows: closing the tunnel raises an uncaught error after the Instagram upload, before YouTube runs.
+closes it, with `os.killpg` on POSIX and `terminate()` on Windows, where `killpg` does not exist. It runs after the Instagram upload and before YouTube, so
+an uncaught error there skips YouTube.
 
 **Settings.** `config.py` reads `~/.config/reelpost/config.json` (or `REELPOST_CONFIG_DIR`), then environment variables override it. The app
 secret and the Google client secret are never saved. `GraphClient._redact` keeps the token out of Meta error messages.

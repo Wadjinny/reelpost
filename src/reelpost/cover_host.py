@@ -12,6 +12,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import threading
 import time
 from contextlib import contextmanager
@@ -142,6 +143,11 @@ def read_tunnel_url(process: subprocess.Popen, timeout: float) -> str:
 
 def stop_process(process: subprocess.Popen) -> None:
     if process.poll() is not None:
+        return
+    if sys.platform == "win32":
+        # Windows has no process groups to signal, and terminate() is already a hard kill.
+        process.terminate()
+        process.wait(timeout=5)
         return
     try:
         os.killpg(process.pid, signal.SIGTERM)
