@@ -65,6 +65,30 @@ class StopTunnelTests(unittest.TestCase):
                     self.fail("the cover must not be used")
         self.assertIsNotNone(process.poll())
 
+    def test_own_tunnel_uses_the_hostname_and_hides_the_token(self):
+        process = self._start_process()
+        with tempfile.TemporaryDirectory() as tmp:
+            cover = Path(tmp) / "cover.jpg"
+            cover.write_bytes(b"jpeg")
+            with (
+                mock.patch("reelpost.cover_host.shutil.which", return_value="cloudflared"),
+                mock.patch("reelpost.cover_host.subprocess.Popen", return_value=process) as popen,
+                mock.patch("reelpost.cover_host.start_quick_tunnel") as quick,
+                mock.patch("reelpost.cover_host.wait_until_reachable"),
+            ):
+                with public_cover(cover, hostname="cover.example.com", token="SECRET-TOKEN") as url:
+                    self.assertEqual(url, "https://cover.example.com/cover.jpg")
+        quick.assert_not_called()
+        self.assertNotIn("SECRET-TOKEN", " ".join(popen.call_args.args[0]))
+        self.assertEqual(popen.call_args.kwargs["env"]["TUNNEL_TOKEN"], "SECRET-TOKEN")
+        self.assertIsNotNone(process.poll())
+
+    def test_own_tunnel_needs_both_settings(self):
+        for settings in ({"hostname": "cover.example.com"}, {"token": "SECRET-TOKEN"}):
+            with self.subTest(settings), self.assertRaisesRegex(ReelpostError, "Set both"):
+                with public_cover(Path("cover.jpg"), **settings):
+                    self.fail("the cover must not be used")
+
 
 class ReachableTests(unittest.TestCase):
     def check(self, answers, *, exit_code=None):

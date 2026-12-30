@@ -30,7 +30,8 @@ catches only `ReelpostError`, so one platform's failure leaves the others runnin
 **Platforms.** `facebook.py` and `instagram.py` share `GraphClient` and `upload_with_resume` in `graph.py`. `youtube.py` has its own resumable
 upload and uses a plain `requests` session. Limits for all three are in `constants.py` and are applied by `media.py`.
 
-**Instagram cover.** Meta downloads the cover itself, so `cover_host.py` serves a local image through a temporary public `cloudflared` tunnel. `cmd_publish`
+**Instagram cover.** Meta downloads the cover itself, so `cover_host.py` serves a local image through a public `cloudflared` tunnel: your own when
+`REELPOST_TUNNEL_HOSTNAME` and `REELPOST_TUNNEL_TOKEN` are set, a random `trycloudflare.com` address otherwise. `cmd_publish`
 opens it before the first upload and closes it after the results are printed. `wait_until_reachable()` downloads the cover first, so a URL that does not work
 stops every platform. `stop_process()` uses `os.killpg` on POSIX and `terminate()` on Windows, where `killpg` does not exist.
 

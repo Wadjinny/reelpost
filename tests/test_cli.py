@@ -28,6 +28,8 @@ TOKEN_ENV = (
     "REELPOST_IG_USER_ID",
     "REELPOST_IG_USERNAME",
     "REELPOST_GRAPH_VERSION",
+    "REELPOST_TUNNEL_HOSTNAME",
+    "REELPOST_TUNNEL_TOKEN",
     "REELPOST_YOUTUBE_CLIENT_ID",
     "REELPOST_YOUTUBE_CLIENT_SECRET",
     "REELPOST_YOUTUBE_REFRESH_TOKEN",
@@ -158,7 +160,7 @@ class CliTests(unittest.TestCase):
             }
 
         @contextlib.contextmanager
-        def fake_cover(_path, timeout=45):
+        def fake_cover(_path, **_kwargs):
             yield "https://cover.example/cover.jpg"
 
         stdout = io.StringIO()
