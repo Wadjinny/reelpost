@@ -67,13 +67,13 @@ class CliTests(unittest.TestCase):
         self.assertIn("Ready.", stdout.getvalue())
         self.assertIn("#berlin", stdout.getvalue())
 
-    def test_long_video_is_rejected_before_upload(self):
-        long = write_movie(Path(self.tmp.name) / "long.mp4", timescale=1000, duration=100000)
+    def test_short_video_is_rejected_before_upload(self):
+        short = write_movie(Path(self.tmp.name) / "short.mp4", timescale=1000, duration=2000)
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr):
-            code = main(["publish", str(long), "--to", "facebook", "--yes"])
+            code = main(["publish", str(short), "--to", "facebook", "--yes"])
         self.assertEqual(code, 1)
-        self.assertIn("90 seconds", stderr.getvalue())
+        self.assertIn("3 seconds or longer", stderr.getvalue())
         self.assertIn("Nothing was published", stderr.getvalue())
 
     def test_publish_requires_yes_when_stdin_is_not_a_terminal(self):

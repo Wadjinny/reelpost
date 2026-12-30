@@ -207,10 +207,12 @@ The command checks these before it uploads. If any selected target would reject 
 
 | | Instagram | Facebook Page | YouTube Shorts |
 | --- | --- | --- | --- |
-| Length | 3 seconds–15 minutes | 3–90 seconds | 1 second–3 minutes |
+| Length | 3 seconds–15 minutes | 3 seconds or longer | 1 second–3 minutes |
 | File size | 300 MB | | |
 | Picture | moov atom at the front of the file | at least 540×960, aspect from 9:16 to 16:9 | vertical or square |
 | Recommended | 1080×1920, H.264 or HEVC, AAC | 1080×1920, 24–60 fps | 1080×1920 |
+
+Meta's guide still limits Facebook Reels to 90 seconds, but its API has accepted a longer draft. reelpost only warns above 90 seconds.
 
 If Instagram complains about the moov atom:
 

@@ -33,8 +33,12 @@ class MediaTests(unittest.TestCase):
 
     def test_facebook_duration_and_instagram_size(self):
         long = VideoInfo(Path("clip.mp4"), 1000, 100, 1080, 1920, True)
-        errors, _warnings = limits_for(long, ["facebook", "instagram"])
-        self.assertTrue(any("90 seconds" in error for error in errors))
+        errors, warnings = limits_for(long, ["facebook", "instagram"])
+        self.assertEqual(errors, [])
+        self.assertTrue(any("90 seconds" in warning for warning in warnings))
+        short = VideoInfo(Path("clip.mp4"), 1000, 2, 1080, 1920, True)
+        errors, _warnings = limits_for(short, ["facebook"])
+        self.assertTrue(any("3 seconds or longer" in error for error in errors))
         huge = VideoInfo(Path("clip.mp4"), 301 * 1024 * 1024, 20, 1080, 1920, True)
         errors, _warnings = limits_for(huge, ["instagram"])
         self.assertTrue(any("300 MB" in error for error in errors))
