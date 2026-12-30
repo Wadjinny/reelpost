@@ -34,7 +34,7 @@ platform, the others may already be live: retry only the failed one with `to`.
 If publish answers with running=true, it is still working: call publish_status with that job until it is
 finished. Never call publish again for it, or the post is duplicated.
 TikTok is only included when `to` names it. reelpost fills in the form in a Chrome window:
-tell the user before calling publish that they have 30 minutes to check it and click Post there.
+tell the user before calling publish that they have 30 minutes to check it and click Post there. With schedule, the button is Schedule.
 With tiktok_private_first it posts by itself, visible only to the user, who makes it public in the phone app.
 File paths are on the machine that runs this server. Use absolute paths. When the server is shared, it can
 also take the path that the Google Drive tool get_drive_file_download_url returns.
@@ -70,7 +70,7 @@ Collaborators = Annotated[list[str] | None, Field(description="Up to 3 public In
 PlaceId = Annotated[str | None, Field(description="Numeric Facebook Page id of a location to tag")]
 Schedule = Annotated[
     str | None,
-    Field(description="Facebook and YouTube publish time, ISO 8601 with a UTC offset. Instagram cannot be scheduled."),
+    Field(description="Facebook, YouTube and TikTok publish time, ISO 8601 with a UTC offset. Instagram cannot be scheduled."),
 ]
 Privacy = Annotated[Literal["public", "unlisted", "private"], Field(description="YouTube privacy")]
 TikTokVisibility = Annotated[Literal["everyone", "friends", "only-you"], Field(description="Who can see the TikTok post")]

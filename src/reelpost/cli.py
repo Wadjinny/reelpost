@@ -225,7 +225,7 @@ def _add_media_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--place-id", help="Numeric Facebook Page id of a location to tag")
     parser.add_argument(
         "--schedule",
-        help="Facebook and YouTube publish time, ISO 8601. A time with no zone uses this machine's local zone. Instagram cannot be scheduled.",
+        help="Facebook, YouTube, and TikTok publish time, ISO 8601. A time with no zone uses this machine's local zone. Instagram cannot be scheduled.",
     )
     parser.add_argument(
         "--privacy",
@@ -619,10 +619,12 @@ def assemble(args: argparse.Namespace, *, online: bool) -> Job:
         raise ReelpostError("Pass either a thumbnail or --thumb-offset-ms, not both.")
     if schedule_at is not None and "instagram" in targets:
         raise ReelpostError(
-            "Instagram cannot be scheduled. Use --to facebook, --to youtube, or both of those."
+            "Instagram cannot be scheduled. Use --to with facebook, youtube, or tiktok."
         )
-    if schedule_at is not None and "tiktok" in targets:
-        raise ReelpostError("TikTok cannot be scheduled from here, because you click Post yourself. Drop tiktok from --to.")
+    if schedule_at is not None and args.tiktok_private_first:
+        raise ReelpostError("Pass either --schedule or --tiktok-private-first, not both. You click Schedule on TikTok yourself.")
+    if schedule_at is not None and "tiktok" in targets and schedule_at.timestamp() % 300:
+        raise ReelpostError("TikTok only offers times in steps of 5 minutes.")
     if schedule_at is not None and "youtube" in targets and args.privacy == "unlisted":
         raise ReelpostError(
             "A scheduled YouTube Short is private until the chosen time, then becomes public. "
@@ -846,6 +848,7 @@ def _upload(
                 cover=None if job.cover is None else job.cover.path,
                 visibility=job.tiktok_visibility,
                 private_first=job.tiktok_private_first,
+                schedule_at=job.schedule_at,
                 ai_generated=job.ai_generated,
                 timeout=timeout,
                 log=_log,
@@ -1092,7 +1095,8 @@ def _print_plan(job: Job, settings: Settings | None, *, dry_run: bool, page: dic
         if job.tiktok_private_first:
             print("TikTok: posted visible only to you. Make it public in the phone app.", file=out)
         else:
-            print(f"TikTok: opens in Chrome for you to click Post, visible to {job.tiktok_visibility}", file=out)
+            button = "Post" if job.schedule_at is None else "Schedule"
+            print(f"TikTok: opens in Chrome for you to click {button}, visible to {job.tiktok_visibility}", file=out)
     if job.schedule_at is not None:
         print(f"Schedule: {job.schedule_at.isoformat()}", file=out)
     cover = _instagram_cover_note(job)
@@ -1146,6 +1150,8 @@ def _print_results(results: dict) -> None:
                 print(f"  state      scheduled for {item.get('publish_at')}")
         elif name == "tiktok":
             print(f"  state      {item.get('state')}")
+            if item.get("publish_at"):
+                print(f"  publishes  {item['publish_at']}")
             print(f"  visible to {item.get('visibility')}")
             print(f"  url        {item.get('url') or 'not found, see TikTok Studio'}")
         else:
