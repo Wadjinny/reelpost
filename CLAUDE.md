@@ -2,7 +2,8 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-A Python command line tool that publishes one video as an Instagram Reel, a Facebook Page Reel and a YouTube Short. `README.md` covers
+A Python command line tool that publishes one video as an Instagram Reel, a Facebook Page Reel and a YouTube Short,
+and fills in the TikTok upload form for the user to post. `README.md` covers
 app setup, login, every option and the platform limits.
 
 ## Commands
@@ -18,13 +19,13 @@ uv run reelpost-mcp                                            # MCP server on s
 ```
 
 - There is no linter or type checker.
-- `publish` and `thumbnail` change public accounts, and `publish` posts publicly by default. `auth login`, `auth youtube` and `accounts` contact
-  Meta or Google. Run these only when the user asks, and never add `--yes` on your own. `auth logout` deletes the saved login.
+- `publish` and `thumbnail` change public accounts, and `publish` posts publicly by default. `auth login`, `auth youtube`, `auth tiktok` and `accounts` contact
+  Meta, Google or TikTok. Run these only when the user asks, and never add `--yes` on your own. `auth logout` deletes the saved login.
 
 ## Architecture
 
 **Publish flow.** `cli.py` holds the parser and all commands. `assemble()` validates everything into a `Job` without contacting a platform. `cmd_publish`
-then checks the logins and the Instagram quota, asks for confirmation, and calls `_upload()`: Facebook, Instagram, YouTube, in that order. `_upload()`
+then checks the logins and the Instagram quota, asks for confirmation, and calls `_upload()`: Facebook, Instagram, YouTube, TikTok, in that order. `_upload()`
 catches only `ReelpostError`, so one platform's failure leaves the others running only if it is raised as that type.
 
 **Platforms.** `facebook.py` and `instagram.py` share `GraphClient` and `upload_with_resume` in `graph.py`. `youtube.py` has its own resumable
@@ -34,6 +35,12 @@ upload and uses a plain `requests` session. Limits for all three are in `constan
 `REELPOST_TUNNEL_HOSTNAME` and `REELPOST_TUNNEL_TOKEN` are set, a random `trycloudflare.com` address otherwise. `cmd_publish`
 opens it before the first upload and closes it after the results are printed. `wait_until_reachable()` downloads the cover first, so a URL that does not work
 stops every platform. `stop_process()` uses `os.killpg` on POSIX and `terminate()` on Windows, where `killpg` does not exist.
+
+**TikTok.** `tiktok.py` drives TikTok Studio in a visible Chrome with Playwright, in its own profile. The user clicks Post, and
+`_wait_for_post()` watches for it. reelpost may only click it for `--tiktok-private-first`, where a listener in the page blocks the click unless the
+visibility is "Only you". Never extend that to a post other people can see. `cmd_publish` opens the window before the first upload, so a missing
+login stops every platform. The form is found by the page's `data-e2e` names and English labels. The caption is pasted, because typing Enter after a hashtag picks a suggestion. `test_tiktok.py` runs an
+imitation of the form in hidden Chrome, so a change on TikTok's side does not fail the tests. It is not a default target.
 
 **MCP server.** `mcp_server.py` has one tool per command and runs `python -m reelpost` in a child process, because commands print to stdout, which
 carries the protocol. Its stdin must stay a closed pipe: on Windows `isatty()` is true for `DEVNULL`, which skips the refusal to publish without `--yes`.

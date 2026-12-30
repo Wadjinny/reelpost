@@ -1,4 +1,4 @@
-"""Command line for publishing Instagram, Facebook, and YouTube Reels."""
+"""Command line for publishing Instagram, Facebook, YouTube, and TikTok Reels."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from pathlib import Path
 
 import requests
 
+from reelpost import tiktok
 from reelpost.accounts import choose_page, enrich_instagram, list_pages, public_page, warn_tasks
 from reelpost.auth import (
     build_login_url,
@@ -39,6 +40,7 @@ from reelpost.constants import (
     MAX_COLLABORATORS,
     REDIRECT_URI,
     TITLE_LIMIT,
+    TT_VISIBILITY,
     YT_COVER_MAX_BYTES,
     YT_REDIRECT_PORT,
     YT_REDIRECT_URI,
@@ -80,6 +82,7 @@ EPILOG = """examples:
   reelpost accounts
   reelpost publish clip.mp4 --description "Morning on the canal" --tags berlin,travel --thumbnail cover.jpg --yes
   reelpost publish clip.mp4 --to youtube --privacy unlisted --thumbnail cover.jpg --yes
+  reelpost publish clip.mp4 --to all,tiktok --description "Morning on the canal" --thumbnail cover.jpg --yes
   reelpost publish clip.mp4 --to facebook,youtube --schedule 2026-10-29T09:00+01:00 --thumbnail cover.jpg --yes
 """
 
@@ -92,6 +95,8 @@ class Job:
     tags: list[str]
     title: str | None
     privacy: str
+    tiktok_visibility: str
+    tiktok_private_first: bool
     collaborators: list[str]
     place_id: str | None
     schedule_at: datetime | None
@@ -134,13 +139,13 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--graph-version", help="Graph API version, for example v26.0")
     parser = argparse.ArgumentParser(
         prog="reelpost",
-        description="Publish a Reel to Instagram, a Facebook Page, and YouTube Shorts, with one cover, description, and tags.",
+        description="Publish a Reel to Instagram, a Facebook Page, YouTube Shorts, and TikTok, with one cover, description, and tags.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=EPILOG,
     )
     commands = parser.add_subparsers(dest="command", required=True)
 
-    auth = commands.add_parser("auth", help="Log in to Meta or YouTube")
+    auth = commands.add_parser("auth", help="Log in to Meta, YouTube, or TikTok")
     auth_commands = auth.add_subparsers(dest="auth_command", required=True)
     login = auth_commands.add_parser("login", parents=[common], help="Sign in with Facebook and choose a Page")
     login.add_argument("--app-id", help="Meta app id. Defaults to REELPOST_APP_ID.")
@@ -158,12 +163,18 @@ def build_parser() -> argparse.ArgumentParser:
     youtube_login.add_argument("--timeout", type=float, default=180, help="Seconds to wait for the browser login")
     youtube_login.set_defaults(func=cmd_auth_youtube)
 
+    tiktok_login = auth_commands.add_parser("tiktok", help="Log in to TikTok in a Chrome window that reelpost keeps for this")
+    tiktok_login.add_argument("--timeout", type=float, default=300, help="Seconds to wait for the browser login")
+    tiktok_login.set_defaults(func=cmd_auth_tiktok)
+
     status = auth_commands.add_parser("status", parents=[common], help="Show the saved accounts without printing tokens")
     status.add_argument("--json", action="store_true")
     status.set_defaults(func=cmd_status)
 
-    logout = auth_commands.add_parser("logout", help="Delete the saved login. This removes Meta and YouTube.")
-    logout.add_argument("--youtube", action="store_true", help="Remove only the YouTube login")
+    logout = auth_commands.add_parser("logout", help="Delete the saved login. This removes Meta, YouTube, and TikTok.")
+    only = logout.add_mutually_exclusive_group()
+    only.add_argument("--youtube", action="store_true", help="Remove only the YouTube login")
+    only.add_argument("--tiktok", action="store_true", help="Remove only the TikTok login")
     logout.set_defaults(func=cmd_logout)
 
     accounts = commands.add_parser("accounts", parents=[common], help="List Pages and linked Instagram accounts")
@@ -194,7 +205,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _add_media_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("video", type=Path, help="Local .mp4 or .mov file")
-    parser.add_argument("--description", "-d", help="Caption for Instagram and Facebook, and the YouTube description")
+    parser.add_argument("--description", "-d", help="Caption for Instagram, Facebook, and TikTok, and the YouTube description")
     parser.add_argument("--description-file", type=Path, help="Read the description from a text file")
     parser.add_argument("--tags", action="append", default=[], help="Hashtags, separated by commas or spaces. Repeatable.")
     parser.add_argument("--thumbnail", "-t", help="Local JPEG, PNG, or WebP cover")
@@ -204,7 +215,8 @@ def _add_media_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--to",
         action="append",
-        help="facebook, instagram, youtube, both, or all. Repeatable. Default: all three.",
+        help="facebook, instagram, youtube, tiktok, both, or all. Repeatable. Default: all, which leaves out TikTok "
+        "because you click Post there yourself.",
     )
     parser.add_argument("--page", help="Page id or exact Page name")
     parser.add_argument("--reels-tab-only", action="store_true", help="Do not also share the Instagram Reel to the profile feed")
@@ -219,6 +231,17 @@ def _add_media_arguments(parser: argparse.ArgumentParser) -> None:
         choices=["public", "unlisted", "private"],
         default="public",
         help="YouTube privacy. Default: public. A scheduled Short stays private until that time, then becomes public.",
+    )
+    parser.add_argument(
+        "--tiktok-visibility",
+        choices=list(TT_VISIBILITY),
+        default="everyone",
+        help="Who can see the TikTok post. Default: everyone.",
+    )
+    parser.add_argument(
+        "--tiktok-private-first",
+        action="store_true",
+        help="Post on TikTok without your click, visible only to you. Make it public later in the phone app.",
     )
     parser.add_argument("--ai-generated", action="store_true", help="Mark the Reel as AI-generated")
     parser.add_argument("--json", action="store_true")
@@ -352,12 +375,19 @@ def cmd_auth_youtube(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_auth_tiktok(args: argparse.Namespace) -> int:
+    tiktok.login(timeout=args.timeout, log=_log)
+    print("Saved the TikTok login.")
+    _log(f"chrome profile: {tiktok.profile_dir()}")
+    return 0
+
+
 def cmd_status(args: argparse.Namespace) -> int:
     settings = _settings(args)
     meta = bool(settings.user_access_token or settings.page_access_token)
     youtube = _youtube_public(settings)
     payload = {
-        "logged_in": meta or youtube["logged_in"],
+        "logged_in": meta or youtube["logged_in"] or tiktok.has_login(),
         "app_id": settings.app_id,
         "graph_version": settings.graph_version,
         "user_token": bool(settings.user_access_token),
@@ -368,11 +398,12 @@ def cmd_status(args: argparse.Namespace) -> int:
         "instagram_id": settings.ig_user_id,
         "instagram_username": settings.ig_username,
         "youtube": youtube,
+        "tiktok": {"logged_in": tiktok.has_login()},
     }
     if args.json:
         _emit(payload)
         return 0
-    if not meta and not youtube["logged_in"]:
+    if not payload["logged_in"]:
         print("Not logged in.")
         return 0
     if meta:
@@ -393,6 +424,8 @@ def cmd_status(args: argparse.Namespace) -> int:
         title = settings.youtube_channel_title or "-"
         channel_id = settings.youtube_channel_id or "-"
         print(f"YouTube        {title} ({channel_id})")
+    if tiktok.has_login():
+        print("TikTok         login saved")
     return 0
 
 
@@ -403,7 +436,11 @@ def cmd_logout(args: argparse.Namespace) -> int:
         else:
             print("YouTube is already logged out.")
         return 0
-    if delete_config():
+    if args.tiktok:
+        print("Removed the TikTok login." if tiktok.clear_login() else "TikTok is already logged out.")
+        return 0
+    removed_tiktok = tiktok.clear_login()
+    if delete_config() or removed_tiktok:
         print("Removed the saved login.")
     else:
         print("Already logged out.")
@@ -501,6 +538,11 @@ def cmd_publish(args: argparse.Namespace) -> int:
             # Opened before the first upload, so a cover Instagram cannot download stops every platform.
             try:
                 cover_url = stack.enter_context(_cover_context(job))
+                tiktok_page = None
+                if "tiktok" in job.targets:
+                    _log("Opening TikTok in Chrome.")
+                    tiktok_page = stack.enter_context(tiktok.studio_page())
+                    tiktok.require_login(tiktok_page)
             except ReelpostError as exc:
                 raise ReelpostError(f"Nothing was published.\n{exc}") from exc
             results = _upload(
@@ -509,6 +551,7 @@ def cmd_publish(args: argparse.Namespace) -> int:
                 client,
                 cover_url=cover_url,
                 youtube_token=youtube_token,
+                tiktok_page=tiktok_page,
                 session=session,
                 timeout=args.timeout,
             )
@@ -577,6 +620,8 @@ def assemble(args: argparse.Namespace, *, online: bool) -> Job:
         raise ReelpostError(
             "Instagram cannot be scheduled. Use --to facebook, --to youtube, or both of those."
         )
+    if schedule_at is not None and "tiktok" in targets:
+        raise ReelpostError("TikTok cannot be scheduled from here, because you click Post yourself. Drop tiktok from --to.")
     if schedule_at is not None and "youtube" in targets and args.privacy == "unlisted":
         raise ReelpostError(
             "A scheduled YouTube Short is private until the chosen time, then becomes public. "
@@ -601,6 +646,10 @@ def assemble(args: argparse.Namespace, *, online: bool) -> Job:
         warnings.append("The YouTube Short stays private until the scheduled time, then becomes public.")
     if args.privacy != "public" and "youtube" not in targets:
         warnings.append("--privacy is only sent to YouTube.")
+    if args.tiktok_private_first and args.tiktok_visibility == "friends":
+        raise ReelpostError("Pass either --tiktok-private-first or --tiktok-visibility friends, not both.")
+    if (args.tiktok_visibility != "everyone" or args.tiktok_private_first) and "tiktok" not in targets:
+        warnings.append("The --tiktok options are only used when --to includes tiktok.")
     if args.title and "facebook" not in targets and "youtube" not in targets:
         warnings.append("--title is only sent to Facebook and YouTube.")
     if collaborators and "instagram" not in targets:
@@ -627,6 +676,8 @@ def assemble(args: argparse.Namespace, *, online: bool) -> Job:
         tags=tags,
         title=title,
         privacy=args.privacy,
+        tiktok_visibility="only-you" if args.tiktok_private_first else args.tiktok_visibility,
+        tiktok_private_first=args.tiktok_private_first,
         collaborators=collaborators,
         place_id=place_id,
         schedule_at=schedule_at,
@@ -654,6 +705,8 @@ def parse_targets(values: list[str] | None) -> list[str]:
         "youtube": "youtube",
         "yt": "youtube",
         "shorts": "youtube",
+        "tiktok": "tiktok",
+        "tt": "tiktok",
     }
     for value in values:
         for part in value.split(","):
@@ -668,14 +721,14 @@ def parse_targets(values: list[str] | None) -> list[str]:
                 canonical = aliases.get(name)
                 if canonical is None:
                     raise ReelpostError(
-                        f"Unknown target {part.strip()!r}. Use facebook, instagram, youtube, both, or all."
+                        f"Unknown target {part.strip()!r}. Use facebook, instagram, youtube, tiktok, both, or all."
                     )
                 group = (canonical,)
             for item in group:
                 if item not in selected:
                     selected.append(item)
     if not selected:
-        raise ReelpostError("Choose at least one target: facebook, instagram, youtube, both, or all.")
+        raise ReelpostError("Choose at least one target: facebook, instagram, youtube, tiktok, both, or all.")
     return selected
 
 
@@ -710,6 +763,7 @@ def _upload(
     *,
     cover_url: str | None,
     youtube_token: str | None,
+    tiktok_page,
     session,
     timeout: float,
 ) -> dict:
@@ -780,6 +834,23 @@ def _upload(
         except ReelpostError as exc:
             results["youtube"] = {"error": str(exc)}
             _log(f"youtube failed: {exc}")
+    # Last, because it waits for the user.
+    if "tiktok" in job.targets:
+        try:
+            results["tiktok"] = tiktok.publish_tiktok(
+                tiktok_page,
+                job.video_path,
+                job.caption,
+                cover=None if job.cover is None else job.cover.path,
+                visibility=job.tiktok_visibility,
+                private_first=job.tiktok_private_first,
+                ai_generated=job.ai_generated,
+                timeout=timeout,
+                log=_log,
+            )
+        except ReelpostError as exc:
+            results["tiktok"] = {"error": str(exc)}
+            _log(f"tiktok failed: {exc}")
     return results
 
 
@@ -815,7 +886,7 @@ def _cover(args, targets: list[str], *, online: bool):
         if warning:
             warnings.append(warning)
         if "instagram" in targets and not asset.reencoded:
-            needs_file = "facebook" in targets or "youtube" in targets
+            needs_file = any(name in targets for name in ("facebook", "youtube", "tiktok"))
             if not needs_file:
                 asset.close()
                 return None, args.thumbnail_url, False, warnings
@@ -962,6 +1033,8 @@ def _plan_payload(job: Job, settings: Settings | None, *, dry_run: bool) -> dict
         "caption": job.caption,
         "title": job.title,
         "privacy": job.privacy if "youtube" in job.targets else None,
+        "tiktok_visibility": job.tiktok_visibility if "tiktok" in job.targets else None,
+        "tiktok_private_first": job.tiktok_private_first if "tiktok" in job.targets else None,
         "youtube_description": youtube_description(job.caption) if "youtube" in job.targets else None,
         "youtube_channel": None if settings is None else settings.youtube_channel_title,
         "thumbnail": None if job.cover is None else str(job.cover.path),
@@ -1003,6 +1076,11 @@ def _print_plan(job: Job, settings: Settings | None, *, dry_run: bool, page: dic
             print(description, file=out)
         if settings is not None and settings.youtube_channel_title:
             print(f"YouTube: {settings.youtube_channel_title}", file=out)
+    if "tiktok" in job.targets:
+        if job.tiktok_private_first:
+            print("TikTok: posted visible only to you. Make it public in the phone app.", file=out)
+        else:
+            print(f"TikTok: opens in Chrome for you to click Post, visible to {job.tiktok_visibility}", file=out)
     if job.schedule_at is not None:
         print(f"Schedule: {job.schedule_at.isoformat()}", file=out)
     cover = _instagram_cover_note(job)
@@ -1031,7 +1109,7 @@ def _instagram_cover_note(job: Job) -> str | None:
 
 
 def _print_results(results: dict) -> None:
-    for name in ("facebook", "instagram", "youtube"):
+    for name in ("facebook", "instagram", "youtube", "tiktok"):
         if name not in results:
             continue
         item = results[name]
@@ -1054,6 +1132,10 @@ def _print_results(results: dict) -> None:
             print(f"  privacy    {item.get('privacy')}")
             if item.get("scheduled"):
                 print(f"  state      scheduled for {item.get('publish_at')}")
+        elif name == "tiktok":
+            print(f"  state      {item.get('state')}")
+            print(f"  visible to {item.get('visibility')}")
+            print(f"  url        {item.get('url') or 'not found, see TikTok Studio'}")
         else:
             print(f"  media      {item.get('media_id')}")
             if item.get("permalink"):

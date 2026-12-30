@@ -22,6 +22,7 @@ from reelpost.constants import (
     IG_MAX_BYTES,
     IG_MAX_SECONDS,
     IG_MIN_SECONDS,
+    TT_MAX_SECONDS,
     YT_COVER_MAX_BYTES,
     YT_MAX_SECONDS,
     YT_MIN_SECONDS,
@@ -167,6 +168,8 @@ def limits_for(info: VideoInfo, targets: list[str]) -> tuple[list[str], list[str
                 )
         else:
             warnings.append("Could not read video dimensions. YouTube Shorts should be vertical, ideally 1080×1920.")
+    if "tiktok" in targets and info.duration_seconds is not None and info.duration_seconds > TT_MAX_SECONDS:
+        errors.append(f"TikTok videos must be 60 minutes or shorter (this video is {format_seconds(info.duration_seconds)}).")
     return errors, warnings
 
 

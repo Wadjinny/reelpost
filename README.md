@@ -1,6 +1,6 @@
 # reelpost
 
-One command publishes a Reel to Instagram, a Facebook Page, and YouTube Shorts. The same description, hashtags, and thumbnail go to each one.
+One command publishes a Reel to Instagram, a Facebook Page, and YouTube Shorts. It can also fill in the TikTok upload form, where you click Post. The same description, hashtags, and thumbnail go to each one.
 
 ```bash
 reelpost publish clip.mp4 \
@@ -10,7 +10,7 @@ reelpost publish clip.mp4 \
   --yes
 ```
 
-The default is all three. `--to instagram`, `--to facebook`, or `--to youtube` posts to one. `--to both` is Instagram and Facebook. `--to all` is the default set.
+The default is all three. `--to instagram`, `--to facebook`, or `--to youtube` posts to one. `--to both` is Instagram and Facebook. `--to all` is the default set. TikTok is only included when you name it: `--to all,tiktok`.
 
 ## What you need
 
@@ -69,7 +69,7 @@ reelpost accounts
 reelpost auth status
 ```
 
-`reelpost auth logout` deletes that file, including a saved YouTube login. `reelpost auth logout --youtube` removes only YouTube.
+`reelpost auth logout` deletes that file, and the saved YouTube and TikTok logins. `reelpost auth logout --youtube` or `--tiktok` removes only that one.
 
 ## YouTube
 
@@ -103,13 +103,31 @@ The default Data API quota is 10,000 units a day, and each video upload costs 1,
 reelpost thumbnail VIDEO_ID --to youtube --thumbnail cover.jpg --yes
 ```
 
-You can skip login and set a Page token yourself:
+To skip the Facebook login, set a Page token yourself:
 
 ```bash
 export REELPOST_PAGE_ID=...
 export REELPOST_PAGE_TOKEN=...
 export REELPOST_IG_USER_ID=...
 ```
+
+## TikTok
+
+TikTok's API keeps every post from an unaudited app private, and does not audit tools made for your own accounts. reelpost uses the TikTok Studio website instead: it fills in the form in a Chrome window, and **you click Post**. It needs Google Chrome and a screen.
+
+```bash
+reelpost auth tiktok                                    # once: log in, for example with the QR code
+reelpost publish clip.mp4 --to all,tiktok --description "Morning on the canal" --thumbnail cover.jpg --yes
+```
+
+- The other platforms are published first. Then the TikTok form shows the same caption and cover, and waits up to 30 minutes for you. Close the window to cancel.
+- `--yes` does not click Post on TikTok. You do, unless you add `--tiktok-private-first`.
+- `--tiktok-visibility` is `everyone` (the default), `friends`, or `only-you`.
+- `--tiktok-private-first` lets you finish on your phone. reelpost clicks Post itself, visible only to you. Then open the post under the lock icon on your profile in the TikTok app, and set its privacy to Everyone. The computer still has to be on for the upload. The click is blocked unless the page says "Only you".
+- If the caption or the visibility on the page is not what you asked for, reelpost stops and saves `tiktok-error.png` in `~/.config/reelpost`. This usually means that TikTok changed its page.
+- TikTok crops the cover to 3:4 in the profile grid, so keep text near the middle.
+- The login is a separate Chrome profile in `~/.config/reelpost/tiktok-chrome`. Your own Chrome is not used. Anyone who can read that folder can use the TikTok account.
+- The window does not hide that it is automated. If TikTok shows a check, solve it yourself in the window.
 
 ## Publish
 
@@ -204,7 +222,7 @@ Instagram allows 50 API posts per account per rolling 24 hours. Facebook allows 
 
 ## MCP server
 
-`reelpost-mcp` lets an AI client use reelpost over stdio. Every command is a tool: `auth_status`, `auth_login`, `auth_youtube`, `auth_logout`, `accounts`, `check`, `publish`, and `thumbnail`.
+`reelpost-mcp` lets an AI client use reelpost over stdio. Every command is a tool: `auth_status`, `auth_login`, `auth_youtube`, `auth_tiktok`, `auth_logout`, `accounts`, `check`, `publish`, and `thumbnail`.
 
 ```json
 {

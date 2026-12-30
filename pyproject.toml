@@ -12,6 +12,7 @@ dependencies = [
   "requests>=2.32",
   "pillow>=10",
   "mcp>=2.4,<3",
+  "playwright>=1.58",
 ]
 
 [project.scripts]
